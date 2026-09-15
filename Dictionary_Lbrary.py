@@ -1,4 +1,5 @@
 # 4-Incident display names and types
+
 incident_display_names = {
     "cardiac_arrest": "Cardiac Arrest / Heart Attack",
     "stroke": "Stroke",
