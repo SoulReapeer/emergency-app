@@ -1,500 +1,736 @@
-#auth_window.py
-
-from PyQt5.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,        # UI elements and layouts
-    QLineEdit, QPushButton, QMessageBox, QFormLayout, # input fields, buttons, popups, forms
-    QDialog, QFrame, QComboBox                        # dialog window, frame, dropdowns
-)
-from PyQt5.QtCore import Qt, pyqtSignal               # core features (alignment, custom signals)
-from PyQt5.QtGui import QFont, QIcon                  # font styles and icons
-import uuid                                           # for generating unique user IDs
-import re                                             # for regex validation
-import os                                             # for file/system operations
-
-from database import Database                         # database interaction class
-from models import User                               # User model structure
-import styles                                         # custom stylesheet for UI
-
+# auth_window.py
+import os
+import re
+import uuid
 import hashlib
+from PyQt5.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QMessageBox, QFrame,
+    QComboBox, QStackedWidget, QGridLayout, QSizePolicy
+)
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QFont, QIcon
+
+from database import Database
+from models import User
+import styles
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ICON_DIR = os.path.join(BASE_DIR, "icons")
+
 
 def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
-# Base directory for loading icons
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ICON_DIR = os.path.join(BASE_DIR, "icons")
 
-# ------------------------------------------------------------------ Password Validation
 def validate_password(password: str) -> bool:
-    """Validate that password is at least 8 chars, has upper+lower and a special char.""" 
-    if len(password) < 8: 
+    """Validate that password is at least 8 chars, has upper+lower and a special char."""
+    if len(password) < 8:
         return False
-    if not re.search(r"[A-Z]", password): 
+    if not re.search(r"[A-Z]", password):
         return False
-    if not re.search(r"[a-z]", password): 
+    if not re.search(r"[a-z]", password):
         return False
-    if not re.search(r"[^A-Za-z0-9]", password): 
+    if not re.search(r"[^A-Za-z0-9]", password):
         return False
-    return True 
+    return True
 
-# ---------------------------------------------------------------------- Auth Window
+
 class AuthWindow(QWidget):
-    """Main login window."""
+    """Main authentication window with unified split-panel Figma layout."""
 
-    login_success = pyqtSignal(object)  # Emits a User object
+    login_success = pyqtSignal(object)  # Emits User instance
 
     def __init__(self):
         super().__init__()
         self.db = Database()
         self.init_ui()
 
-    # ------------------------------------------------------------------ UI
     def init_ui(self):
-        self.setWindowTitle("Emergency Response System - Login")
-        self.setStyleSheet("background-color: #ecf0f1;")
+        self.setWindowTitle("ERS — Account access")
+        self.resize(1180, 780)
+        self.setMinimumSize(960, 640)
+        self.setStyleSheet(f"background-color: {styles.COLOR_BG_MAIN};")
 
-        main_layout = QVBoxLayout(self)
-        main_layout.setAlignment(Qt.AlignCenter)
+        root_layout = QHBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # ── Left Purple Branding Panel (Screenshots 17, 18, 19) ─────────────
+        left_panel = QFrame()
+        left_panel.setFixedWidth(340)
+        left_panel.setStyleSheet(f"""
+            QFrame {{
+                background-color: #240a38;
+                border-right: 1px solid #3d145c;
+            }}
+        """)
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setContentsMargins(36, 44, 36, 44)
+        left_layout.setSpacing(0)
+
+        logo_title = QLabel("ERS")
+        logo_title.setFont(QFont("Arial", 28, QFont.Bold))
+        logo_title.setStyleSheet("color: #ffffff;")
+
+        app_name = QLabel("Emergency Response\nSystem")
+        app_name.setFont(QFont("Arial", 16, QFont.Bold))
+        app_name.setStyleSheet("color: #ffffff; line-height: 1.2;")
+        app_name.setContentsMargins(0, 16, 0, 0)
+
+        tagline = QLabel("One workspace for reporting,\nresponse and administrative\noversight.")
+        tagline.setFont(QFont("Arial", 12))
+        tagline.setStyleSheet("color: #d4b4e6; line-height: 1.4;")
+        tagline.setContentsMargins(0, 16, 0, 0)
+
+        left_layout.addWidget(logo_title)
+        left_layout.addWidget(app_name)
+        left_layout.addWidget(tagline)
+        left_layout.addStretch(1)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet("background-color: #481d6e;")
+        left_layout.addWidget(sep)
+
+        bottom_info = QLabel()
+        bottom_info.setFont(QFont("Arial", 11))
+        bottom_info.setStyleSheet("color: #c4a0d8; line-height: 1.4;")
+        bottom_info.setContentsMargins(0, 18, 0, 0)
+        left_layout.addWidget(bottom_info)
+
+        specimen_label = QLabel()
+        specimen_label.setFont(QFont("Arial", 11))
+        specimen_label.setStyleSheet("color: #8b749f;")
+        specimen_label.setContentsMargins(0, 12, 0, 0)
+        left_layout.addWidget(specimen_label)
+
+        root_layout.addWidget(left_panel)
+
+        # ── Right Stacked Forms Panel ───────────────────────────────────────
+        self.stack = QStackedWidget()
+        self.stack.setStyleSheet(f"background-color: {styles.COLOR_BG_MAIN};")
+
+        self.login_view = self._create_login_view()
+        self.register_view = self._create_register_view()
+        self.recovery_view = self._create_recovery_view()
+
+        self.stack.addWidget(self.login_view)      # 0
+        self.stack.addWidget(self.register_view)   # 1
+        self.stack.addWidget(self.recovery_view)   # 2
+
+        root_layout.addWidget(self.stack, 1)
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 1. Login View
+    # ─────────────────────────────────────────────────────────────────────────
+    def _create_login_view(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(56, 48, 56, 48)
+        layout.setSpacing(18)
 
         # Title
-        title = QLabel("Emergency Response System")
-        title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 24, QFont.Bold))
-        title.setStyleSheet("color: #2c3e50; margin-bottom: 25px;")
-        main_layout.addWidget(title)
+        title = QLabel("Log in to ERS")
+        title.setFont(QFont("Arial", 22, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(title)
 
-        # Login card
-        login_box = QFrame()
-        login_box.setStyleSheet(
-            """
-            QFrame {
-                background-color: white;
-                border-radius: 12px;
-                padding: 30px;
-                border: 1px solid #dcdcdc;
-            }
-            """
-        )
-        login_box.setFixedWidth(550)
+        sub = QLabel("Enter your account credentials to open your role's workspace.")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-bottom: 12px;")
+        layout.addWidget(sub)
 
-        box_layout = QVBoxLayout(login_box)
-        box_layout.setSpacing(20)
-
-        # ------------- Username row -------------
-        username_row = QHBoxLayout()
-        username_row.setSpacing(10)
-
-        username_label = QLabel("Username:")
-        username_label.setStyleSheet(
-            """
-            QLabel {
-                font-size: 16px;
-                color: #2c3e50;
-                background: #ffffff;
-                border: 1px solid #dcdcdc;
-                border-radius: 6px;
-                padding: 8px 12px;
-                min-width: 120px;
-            }
-            """
-        )
-        
-        username_label.setFixedHeight(36)
+        # Username
+        u_lbl = QLabel("Username")
+        u_lbl.setFont(QFont("Arial", 12, QFont.DemiBold))
+        u_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(u_lbl)
 
         self.login_username = QLineEdit()
-        self.login_username.setPlaceholderText("Enter your username")
-        self.login_username.setStyleSheet(
-            """
-            QLineEdit {
-                font-size: 16px;
-                background: #f4f6f7;
-                border: 1px solid #dcdcdc;
-                border-radius: 6px;
-                padding: 8px 12px;
-                min-height: 40px;
-            }
-            QLineEdit:focus {
-                border: 1px solid #3498db;
-                background: #ffffff;
-            }
-            """
-        )
-        self.login_username.setFixedHeight(36)
+        self.login_username.setPlaceholderText("Enter username")
+        self.login_username.setFixedHeight(38)
+        self.login_username.setStyleSheet(styles.INPUT_STYLE)
+        self.login_username.returnPressed.connect(self.handle_login)
+        layout.addWidget(self.login_username)
 
-        username_row.addWidget(username_label)
-        username_row.addWidget(self.login_username)
-        box_layout.addLayout(username_row)
+        # Password
+        p_lbl = QLabel("Password")
+        p_lbl.setFont(QFont("Arial", 12, QFont.DemiBold))
+        p_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(p_lbl)
 
-        # ------------- Password row -------------
-        password_row = QHBoxLayout()
-        password_row.setSpacing(10)
-
-        password_label = QLabel("Password:")
-        password_label.setStyleSheet(
-            """
-            QLabel {
-                font-size: 16px;
-                color: #2c3e50;
-                background: #ffffff;
-                border: 1px solid #dcdcdc;
-                border-radius: 6px;
-                padding: 8px 12px;
-                min-width: 120px;
-            }
-            """
-        )
-        password_label.setFixedHeight(36)
-
-        # wrapper for password + eye button
-        password_field_wrapper = QWidget()
-        password_field_layout = QHBoxLayout(password_field_wrapper)
-        password_field_layout.setContentsMargins(0, 0, 0, 0)
-        password_field_layout.setSpacing(0)
+        pass_row = QHBoxLayout()
+        pass_row.setSpacing(6)
 
         self.login_password = QLineEdit()
-        self.login_password.setPlaceholderText("Enter your password")
+        self.login_password.setPlaceholderText("Enter password")
         self.login_password.setEchoMode(QLineEdit.Password)
-        self.login_password.setStyleSheet(
-            """
-            QLineEdit {
-                font-size: 16px;
-                background: #f4f6f7;
-                border: 1px solid #dcdcdc;
-                border-top-left-radius: 6px;
-                border-bottom-left-radius: 6px;
-                border-right: none;
-                padding: 8px 12px;
-                min-height: 36px;
-            }
-            QLineEdit:focus {
-                border: 1px solid #3498db;
-                border-right: none;
-                background: #ffffff;
-            }
-            """
-        )
-        self.login_password.setFixedHeight(36)
+        self.login_password.setFixedHeight(38)
+        self.login_password.setStyleSheet(styles.INPUT_STYLE)
+        self.login_password.returnPressed.connect(self.handle_login)
+        pass_row.addWidget(self.login_password, 1)
 
         self.show_pass_btn = QPushButton()
         self.show_pass_btn.setCheckable(True)
-        self.show_pass_btn.setFixedSize(40, 36)
-        # default icon: password hidden -> eye icon
-        self.show_pass_btn.setIcon(QIcon(os.path.join(ICON_DIR, "eye.png")))
+        self.show_pass_btn.setFixedSize(38, 38)
+        self.show_pass_btn.setCursor(Qt.PointingHandCursor)
+        self.show_pass_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {styles.COLOR_SECONDARY_BTN};
+                border: 1px solid {styles.COLOR_BORDER};
+                border-radius: 6px;
+            }}
+            QPushButton:hover {{
+                background-color: {styles.COLOR_SECONDARY_HOVER};
+            }}
+        """)
+        eye_path = os.path.join(ICON_DIR, "eye.png")
+        if os.path.exists(eye_path):
+            self.show_pass_btn.setIcon(QIcon(eye_path))
         self.show_pass_btn.clicked.connect(self.toggle_password_visibility)
-        self.show_pass_btn.setStyleSheet(
-            """
-            QPushButton {
-                background-color: #ffffff;
-                border: 1px solid #dcdcdc;
-                border-top-right-radius: 6px;
-                border-bottom-right-radius: 6px;
-            }
-            QPushButton:checked {
-                background-color: #e8f3ff;
-                border-color: #3498db;
-            }
-            """
-        )
+        pass_row.addWidget(self.show_pass_btn)
+        layout.addLayout(pass_row)
 
-        password_field_layout.addWidget(self.login_password)
-        password_field_layout.addWidget(self.show_pass_btn)
+        hint = QLabel()
+        hint.setFont(QFont("Arial", 11))
+        hint.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-bottom: 8px;")
+        layout.addWidget(hint)
 
-        password_row.addWidget(password_label)
-        password_row.addWidget(password_field_wrapper)
-        box_layout.addLayout(password_row)
-
-        # ------------- Buttons row -------------
-        btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(10)
-
-        login_btn = QPushButton("Login")
-        login_btn.setStyleSheet(styles.STYLES["button_style"])
+        # Primary Action
+        login_btn = QPushButton("Log in")
+        login_btn.setFixedHeight(38)
+        login_btn.setCursor(Qt.PointingHandCursor)
+        login_btn.setStyleSheet(styles.BUTTON_PRIMARY)
         login_btn.clicked.connect(self.handle_login)
-        login_btn.setDefault(True)
-        login_btn.setAutoDefault(True)
-        btn_layout.addWidget(login_btn)
+        layout.addWidget(login_btn)
 
-        self.login_username.returnPressed.connect(self.handle_login)
-        self.login_password.returnPressed.connect(self.handle_login)
+        # Secondary Actions
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(12)
 
-        create_btn = QPushButton("Create Account")
-        create_btn.setStyleSheet(styles.STYLES["button_style"])
-        create_btn.clicked.connect(self.open_create_account_window)
-        btn_layout.addWidget(create_btn)
+        reg_btn = QPushButton("Register account")
+        reg_btn.setFixedHeight(36)
+        reg_btn.setCursor(Qt.PointingHandCursor)
+        reg_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        reg_btn.clicked.connect(lambda: self.switch_view(1))
+        btn_row.addWidget(reg_btn)
 
-        forgot_btn = QPushButton("Forgot Password?")
-        forgot_btn.setFlat(True)
-        forgot_btn.setStyleSheet("color: #2c3e50; margin-left: 10px;")
-        forgot_btn.clicked.connect(self.open_password_recovery_dialog)
-        btn_layout.addWidget(forgot_btn)
+        rec_btn = QPushButton("Password recovery")
+        rec_btn.setFixedHeight(36)
+        rec_btn.setCursor(Qt.PointingHandCursor)
+        rec_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        rec_btn.clicked.connect(lambda: self.switch_view(2))
+        btn_row.addWidget(rec_btn)
 
-        btn_layout.addStretch()
-        box_layout.addLayout(btn_layout)
+        btn_row.addStretch(1)
+        layout.addLayout(btn_row)
 
-        main_layout.addWidget(login_box)
+        layout.addStretch(1)
 
-    # ------------------------------------------------------------------ Logic
+        # Footer note
+        footer = QLabel()
+        footer.setFont(QFont("Arial", 11))
+        footer.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; line-height: 1.4;")
+        layout.addWidget(footer)
+
+        return widget
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 2. Register View (Screenshot 18)
+    # ─────────────────────────────────────────────────────────────────────────
+    def _create_register_view(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(56, 40, 56, 40)
+        layout.setSpacing(14)
+
+        title = QLabel("Register account")
+        title.setFont(QFont("Arial", 22, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(title)
+
+        sub = QLabel("Complete your details and choose an account role.")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-bottom: 4px;")
+        layout.addWidget(sub)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(10)
+
+        # Row 0: Full name | Username
+        fn_lbl = QLabel("Full name *")
+        fn_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        fn_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        grid.addWidget(fn_lbl, 0, 0)
+
+        un_lbl = QLabel("Username *")
+        un_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        un_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        grid.addWidget(un_lbl, 0, 1)
+
+        self.reg_name = QLineEdit()
+        self.reg_name.setPlaceholderText("Legal full name")
+        self.reg_name.setFixedHeight(36)
+        self.reg_name.setStyleSheet(styles.INPUT_STYLE)
+        grid.addWidget(self.reg_name, 1, 0)
+
+        self.reg_username = QLineEdit()
+        self.reg_username.setPlaceholderText("Desired username")
+        self.reg_username.setFixedHeight(36)
+        self.reg_username.setStyleSheet(styles.INPUT_STYLE)
+        grid.addWidget(self.reg_username, 1, 1)
+
+        # Row 2: Email | Phone
+        em_lbl = QLabel("Email *")
+        em_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        em_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        grid.addWidget(em_lbl, 2, 0)
+
+        ph_lbl = QLabel("Phone *")
+        ph_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        ph_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        grid.addWidget(ph_lbl, 2, 1)
+
+        self.reg_email = QLineEdit()
+        self.reg_email.setPlaceholderText("user@example.com")
+        self.reg_email.setFixedHeight(36)
+        self.reg_email.setStyleSheet(styles.INPUT_STYLE)
+        grid.addWidget(self.reg_email, 3, 0)
+
+        self.reg_phone = QLineEdit()
+        self.reg_phone.setPlaceholderText("Numeric digits only · e.g. 12025550101")
+        self.reg_phone.setFixedHeight(36)
+        self.reg_phone.setStyleSheet(styles.INPUT_STYLE)
+        grid.addWidget(self.reg_phone, 3, 1)
+
+        # Row 4: Password | Confirm Password
+        pw_lbl = QLabel("Password *")
+        pw_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        pw_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        grid.addWidget(pw_lbl, 4, 0)
+
+        cpw_lbl = QLabel("Confirm password *")
+        cpw_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        cpw_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        grid.addWidget(cpw_lbl, 4, 1)
+
+        self.reg_password = QLineEdit()
+        self.reg_password.setPlaceholderText("Create password")
+        self.reg_password.setEchoMode(QLineEdit.Password)
+        self.reg_password.setFixedHeight(36)
+        self.reg_password.setStyleSheet(styles.INPUT_STYLE)
+        grid.addWidget(self.reg_password, 5, 0)
+
+        self.reg_confirm_password = QLineEdit()
+        self.reg_confirm_password.setPlaceholderText("Confirm password")
+        self.reg_confirm_password.setEchoMode(QLineEdit.Password)
+        self.reg_confirm_password.setFixedHeight(36)
+        self.reg_confirm_password.setStyleSheet(styles.INPUT_STYLE)
+        grid.addWidget(self.reg_confirm_password, 5, 1)
+
+        layout.addLayout(grid)
+
+        pw_hint = QLabel("At least 8 characters, with uppercase, lowercase and a special character. Passwords must match.")
+        pw_hint.setFont(QFont("Arial", 11))
+        pw_hint.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        layout.addWidget(pw_hint)
+
+        # Role selection
+        role_lbl = QLabel("Role *")
+        role_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        role_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(role_lbl)
+
+        self.reg_role = QComboBox()
+        self.reg_role.addItems(["Admin", "Reporter", "Responder", "Dispatcher"])
+        self.reg_role.setCurrentText("Reporter")
+        self.reg_role.setFixedHeight(36)
+        self.reg_role.setStyleSheet(styles.COMBO_STYLE)
+        self.reg_role.currentTextChanged.connect(self._on_reg_role_changed)
+        layout.addWidget(self.reg_role)
+
+        role_sub = QLabel("Role options: Admin, Reporter, Responder, Dispatcher")
+        role_sub.setFont(QFont("Arial", 11))
+        role_sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        layout.addWidget(role_sub)
+
+        # Dispatcher department (shown only for dispatcher)
+        self.disp_dept_container = QWidget()
+        disp_lay = QVBoxLayout(self.disp_dept_container)
+        disp_lay.setContentsMargins(0, 4, 0, 0)
+        disp_lay.setSpacing(4)
+
+        disp_lbl = QLabel("Department *")
+        disp_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        disp_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        disp_lay.addWidget(disp_lbl)
+
+        self.reg_disp_dept = QComboBox()
+        self.reg_disp_dept.addItems(["Medical", "Fire & Rescue", "Police", "Disaster Management"])
+        self.reg_disp_dept.setFixedHeight(36)
+        self.reg_disp_dept.setStyleSheet(styles.COMBO_STYLE)
+        disp_lay.addWidget(self.reg_disp_dept)
+
+        disp_sub = QLabel("Shown only when Dispatcher is selected.")
+        disp_sub.setFont(QFont("Arial", 11))
+        disp_sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        disp_lay.addWidget(disp_sub)
+
+        self.disp_dept_container.setVisible(False)
+        layout.addWidget(self.disp_dept_container)
+
+        # Responder category (shown only for responder)
+        self.cat_container = QWidget()
+        cat_lay = QVBoxLayout(self.cat_container)
+        cat_lay.setContentsMargins(0, 4, 0, 0)
+        cat_lay.setSpacing(4)
+
+        cat_lbl = QLabel("Responder category *")
+        cat_lbl.setFont(QFont("Arial", 11, QFont.DemiBold))
+        cat_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        cat_lay.addWidget(cat_lbl)
+
+        self.reg_category = QComboBox()
+        self.reg_category.addItems(["Medical", "Fire", "Police", "Traffic", "Hazardous Material", "Rescue"])
+        self.reg_category.setFixedHeight(36)
+        self.reg_category.setStyleSheet(styles.COMBO_STYLE)
+        cat_lay.addWidget(self.reg_category)
+
+        cat_sub = QLabel("Shown only when Responder is selected.")
+        cat_sub.setFont(QFont("Arial", 11))
+        cat_sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        cat_lay.addWidget(cat_sub)
+
+        self.cat_container.setVisible(False)
+        layout.addWidget(self.cat_container)
+
+        # Error banner (callout)
+        self.reg_error_box = QFrame()
+        self.reg_error_box.setStyleSheet("""
+            QFrame {
+                background-color: #3b1111;
+                border: 1px solid #7f1d1d;
+                border-radius: 6px;
+                padding: 10px 14px;
+            }
+        """)
+        err_lay = QVBoxLayout(self.reg_error_box)
+        err_lay.setContentsMargins(12, 10, 12, 10)
+        err_lay.setSpacing(2)
+
+        self.reg_error_title = QLabel("ⓘ  Check your account details")
+        self.reg_error_title.setFont(QFont("Arial", 11, QFont.Bold))
+        self.reg_error_title.setStyleSheet("color: #fca5a5;")
+        err_lay.addWidget(self.reg_error_title)
+
+        self.reg_error_msg = QLabel("Please fix errors above before proceeding.")
+        self.reg_error_msg.setFont(QFont("Arial", 11))
+        self.reg_error_msg.setStyleSheet("color: #fecaca;")
+        err_lay.addWidget(self.reg_error_msg)
+
+        self.reg_error_box.setVisible(False)
+        layout.addWidget(self.reg_error_box)
+
+        layout.addStretch(1)
+
+        # Action buttons
+        act_row = QHBoxLayout()
+        act_row.setSpacing(12)
+
+        create_btn = QPushButton("Create account")
+        create_btn.setFixedHeight(36)
+        create_btn.setCursor(Qt.PointingHandCursor)
+        create_btn.setStyleSheet(styles.BUTTON_PRIMARY)
+        create_btn.clicked.connect(self.handle_register)
+        act_row.addWidget(create_btn)
+
+        back_btn = QPushButton("Back to login")
+        back_btn.setFixedHeight(36)
+        back_btn.setCursor(Qt.PointingHandCursor)
+        back_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        back_btn.clicked.connect(lambda: self.switch_view(0))
+        act_row.addWidget(back_btn)
+
+        act_row.addStretch(1)
+        layout.addLayout(act_row)
+
+        return widget
+
+    def _on_reg_role_changed(self, role: str):
+        self.cat_container.setVisible(role.lower() == "responder")
+        self.disp_dept_container.setVisible(role.lower() == "dispatcher")
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 3. Password Recovery View (Screenshot 19)
+    # ─────────────────────────────────────────────────────────────────────────
+    def _create_recovery_view(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(56, 48, 56, 48)
+        layout.setSpacing(18)
+
+        title = QLabel("Password Recovery")
+        title.setFont(QFont("Arial", 22, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(title)
+
+        sub = QLabel("Verify your identity using the email and phone on your account.")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-bottom: 8px;")
+        layout.addWidget(sub)
+
+        em_lbl = QLabel("Registered email")
+        em_lbl.setFont(QFont("Arial", 12, QFont.DemiBold))
+        em_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(em_lbl)
+
+        self.rec_email = QLineEdit()
+        self.rec_email.setPlaceholderText("e.g. user@example.com")
+        self.rec_email.setFixedHeight(38)
+        self.rec_email.setStyleSheet(styles.INPUT_STYLE)
+        layout.addWidget(self.rec_email)
+
+        ph_lbl = QLabel("Registered phone")
+        ph_lbl.setFont(QFont("Arial", 12, QFont.DemiBold))
+        ph_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        layout.addWidget(ph_lbl)
+
+        self.rec_phone = QLineEdit()
+        self.rec_phone.setPlaceholderText("e.g. 12025550105")
+        self.rec_phone.setFixedHeight(38)
+        self.rec_phone.setStyleSheet(styles.INPUT_STYLE)
+        layout.addWidget(self.rec_phone)
+
+        hint = QLabel("Use your account's numeric phone number.")
+        hint.setFont(QFont("Arial", 11))
+        hint.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-bottom: 6px;")
+        layout.addWidget(hint)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(12)
+
+        ver_btn = QPushButton("Verify identity")
+        ver_btn.setFixedHeight(38)
+        ver_btn.setCursor(Qt.PointingHandCursor)
+        ver_btn.setStyleSheet(styles.BUTTON_PRIMARY)
+        ver_btn.clicked.connect(self.handle_recovery)
+        act_row.addWidget(ver_btn)
+
+        back_btn = QPushButton("Back to login")
+        back_btn.setFixedHeight(38)
+        back_btn.setCursor(Qt.PointingHandCursor)
+        back_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        back_btn.clicked.connect(lambda: self.switch_view(0))
+        act_row.addWidget(back_btn)
+
+        act_row.addStretch(1)
+        layout.addLayout(act_row)
+
+        # Result callout container
+        self.rec_result_box = QFrame()
+        self.rec_result_box.setStyleSheet("""
+            QFrame {
+                background-color: #0d2818;
+                border: 1px solid #14532d;
+                border-radius: 8px;
+                padding: 14px 16px;
+            }
+        """)
+        res_lay = QVBoxLayout(self.rec_result_box)
+        res_lay.setContentsMargins(14, 12, 14, 12)
+        res_lay.setSpacing(4)
+
+        self.rec_result_title = QLabel("✓  Identity verified · sample outcome")
+        self.rec_result_title.setFont(QFont("Arial", 12, QFont.Bold))
+        self.rec_result_title.setStyleSheet("color: #86efac;")
+        res_lay.addWidget(self.rec_result_title)
+
+        self.rec_result_msg = QLabel(
+            "Your email and phone match an account. Please contact your administrator for help accessing your account."
+        )
+        self.rec_result_msg.setFont(QFont("Arial", 11))
+        self.rec_result_msg.setStyleSheet("color: #bbf7d0;")
+        self.rec_result_msg.setWordWrap(True)
+        res_lay.addWidget(self.rec_result_msg)
+
+        self.rec_result_box.setVisible(False)
+        layout.addWidget(self.rec_result_box)
+
+        layout.addStretch(1)
+
+        note = QLabel()
+        note.setFont(QFont("Arial", 11))
+        note.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; line-height: 1.4;")
+        layout.addWidget(note)
+
+        return widget
+
+    def switch_view(self, idx: int):
+        self.stack.setCurrentIndex(idx)
+        if hasattr(self, "reg_error_box"):
+            self.reg_error_box.setVisible(False)
+        if hasattr(self, "rec_result_box"):
+            self.rec_result_box.setVisible(False)
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Event Handlers & Business Logic
+    # ─────────────────────────────────────────────────────────────────────────
     def toggle_password_visibility(self):
-        """Show/hide password and swap eye icon."""
         if self.show_pass_btn.isChecked():
-            # SHOW password
             self.login_password.setEchoMode(QLineEdit.Normal)
-            self.show_pass_btn.setIcon(QIcon(os.path.join(ICON_DIR, "eye-off.png")))
+            off_path = os.path.join(ICON_DIR, "eye-off.png")
+            if os.path.exists(off_path):
+                self.show_pass_btn.setIcon(QIcon(off_path))
         else:
-            # HIDE password
             self.login_password.setEchoMode(QLineEdit.Password)
-            self.show_pass_btn.setIcon(QIcon(os.path.join(ICON_DIR, "eye.png")))
+            eye_path = os.path.join(ICON_DIR, "eye.png")
+            if os.path.exists(eye_path):
+                self.show_pass_btn.setIcon(QIcon(eye_path))
 
     def handle_login(self):
         username = self.login_username.text().strip()
         password = self.login_password.text().strip()
 
         if not username or not password:
-            QMessageBox.warning(self, "Error", "Please enter both username and password.")
+            QMessageBox.warning(self, "Login Error", "Please enter both username and password.")
             return
 
         user = self.db.get_user_by_username(username)
         if not user or user.password != hash_password(password):
-            QMessageBox.warning(self, "Error", "Invalid username or password.")
+            QMessageBox.warning(self, "Login Error", "Invalid username or password.")
             return
 
+        # Check account deactivation
+        if getattr(user, 'is_active', 1) == 0 or getattr(user, 'status', '').lower() == 'deactivated':
+            QMessageBox.warning(
+                self,
+                "Account Deactivated",
+                "This account has been deactivated. Please contact your system administrator."
+            )
+            return
 
-        # success
         self.login_success.emit(user)
         self.close()
 
-    def open_create_account_window(self):
-        self.create_window = CreateAccountWindow(self.db)
-        self.create_window.show()
+    def handle_register(self):
+        name = self.reg_name.text().strip()
+        username = self.reg_username.text().strip()
+        email = self.reg_email.text().strip()
+        phone = self.reg_phone.text().strip()
+        password = self.reg_password.text()
+        confirm_pw = self.reg_confirm_password.text()
+        role = self.reg_role.currentText().lower()
+        responder_category = self.reg_category.currentText() if role == "responder" else ""
+        department = ""
+        if role == "dispatcher":
+            department = self.reg_disp_dept.currentText()
+        elif role == "responder":
+            from incident_data.departments import get_department_for_responder
+            department = get_department_for_responder(responder_category)
 
+        errors = []
+        if not name:
+            errors.append("Full name is required.")
+        if not username:
+            errors.append("Username is required.")
+        if not email:
+            errors.append("Email is required.")
+        if not phone:
+            errors.append("Phone number is required.")
+        if not password:
+            errors.append("Password is required.")
+        elif password != confirm_pw:
+            errors.append("Passwords do not match.")
+        elif not validate_password(password):
+            errors.append("Password does not meet complexity requirements (min 8 chars, uppercase, lowercase, special char).")
 
-    def open_password_recovery_dialog(self):
-        dialog = PasswordRecoveryDialog(self.db, self)
-        dialog.exec_()
+        if not errors:
+            # Check DB uniqueness
+            if self.db.get_user_by_username(username):
+                errors.append("Username already exists. Choose another.")
+            elif self.db.get_user_by_email(email):
+                errors.append("Email is already registered.")
 
-
-# ---------------------------------------------------------------------- Create Account
-class CreateAccountWindow(QWidget):
-    def __init__(self, db: Database, parent=None):
-        super().__init__(parent)
-        self.db = db
-        self.init_ui()
-
-    def init_ui(self):
-        self.setWindowTitle("Create Account")
-        self.resize(700, 650)
-        self.setMinimumSize(650, 600)
-        
-
-        layout = QFormLayout()
-        layout.setSpacing(15)
-
-        # Full name
-        self.name_input = QLineEdit()
-        self.name_input.setPlaceholderText("Enter your full name")
-        layout.addRow("Full Name:", self.name_input)
-
-        # Username
-        self.username_input = QLineEdit()
-        self.username_input.setPlaceholderText("Choose a username")
-        layout.addRow("Username:", self.username_input)
-
-        # Password
-        self.password_input = QLineEdit()
-        self.password_input.setPlaceholderText("Create a strong password")
-        self.password_input.setEchoMode(QLineEdit.Password)
-        layout.addRow("Password:", self.password_input)
-
-        # Confirm Password
-        self.confirm_password_input = QLineEdit()
-        self.confirm_password_input.setPlaceholderText("Re-enter password")
-        self.confirm_password_input.setEchoMode(QLineEdit.Password)
-        layout.addRow("Confirm Password:", self.confirm_password_input)
-
-        # Date of birth
-        self.dob_input = QLineEdit()
-        self.dob_input.setPlaceholderText("YYYY-MM-DD (optional)")
-        layout.addRow("Date of Birth:", self.dob_input)
-
-        # Gender
-        self.gender_combo = QComboBox()
-        self.gender_combo.addItems(["", "Male", "Female", "Other"])
-        layout.addRow("Gender:", self.gender_combo)
-
-        # Email
-        self.email_input = QLineEdit()
-        self.email_input.setPlaceholderText("Enter your email address")
-        layout.addRow("Email:", self.email_input)
-
-        # Phone
-        self.phone_input = QLineEdit()
-        self.phone_input.setPlaceholderText("Enter your phone number")
-        layout.addRow("Phone:", self.phone_input)
-
-        # Role
-        self.role_combo = QComboBox()
-        self.role_combo.addItems(["Reporter", "Responder"])
-        self.role_combo.currentTextChanged.connect(self.on_role_changed)
-        layout.addRow("Role:", self.role_combo)
-
-        # Responder category (only for responder)
-        self.responder_category_input = QLineEdit()
-        self.responder_category_input.setPlaceholderText("e.g. Medical, Fire, Police")
-        layout.addRow("Responder Category:", self.responder_category_input)
-
-        # Buttons
-        btn_layout = QHBoxLayout()
-        create_btn = QPushButton("Create")
-        create_btn.setStyleSheet(styles.STYLES["button_style"])
-        create_btn.clicked.connect(self.handle_create)
-
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.setStyleSheet(styles.STYLES["danger_button_style"])
-        cancel_btn.clicked.connect(self.close)
-
-        btn_layout.addWidget(create_btn)
-        btn_layout.addWidget(cancel_btn)
-
-        layout.addRow(btn_layout)
-        self.setLayout(layout)
-
-        # initialize state
-        self.on_role_changed(self.role_combo.currentText())
-
-    def on_role_changed(self, role_text: str):
-        """Only enable responder category if role is Responder."""
-        is_responder = role_text.lower() == "responder"
-        self.responder_category_input.setVisible(is_responder)
-
-    def handle_create(self):
-        
-
-        name = self.name_input.text().strip()
-        username = self.username_input.text().strip()
-        password = self.password_input.text().strip()
-        confirm = self.confirm_password_input.text().strip()
-        dob = self.dob_input.text().strip()
-        gender = self.gender_combo.currentText()
-        email = self.email_input.text().strip()
-        phone = self.phone_input.text().strip()
-        ROLE_MAP = {
-            "Reporter": "reporter",
-            "Responder": "responder"
-        }
-
-        role = ROLE_MAP[self.role_combo.currentText()]
-
-        responder_category = (
-            self.responder_category_input.text().strip() if role == "responder" else ""
-        )
-
-        if not (name and username and password and email and phone and role):
-            QMessageBox.warning(self, "Error", "Please fill in all required fields.")
+        if errors:
+            self.reg_error_title.setText("ⓘ  Check your account details")
+            self.reg_error_msg.setText("\n".join(errors))
+            self.reg_error_box.setVisible(True)
             return
 
-        email_pattern = r"^[\w\.-]+@[\w\.-]+\.\w+$"
-        if not re.match(email_pattern, email):
-            QMessageBox.warning(self, "Error", "Invalid email format.")
-            return
-        if not phone.isdigit():
-            QMessageBox.warning(self, "Error", "Phone number must contain only digits.")
-            return
-
-        # Password validation
-        if not validate_password(password):
-            QMessageBox.warning(
-                self,
-                "Weak Password",
-                "Password must be at least 8 characters, include upper, lower, and a special character.",
-            )
-            return
-
-        if password != confirm:
-            QMessageBox.warning(self, "Error", "Passwords do not match.")
-            return
-
-        # Uniqueness checks
-        if self.db.get_user_by_username(username):
-            QMessageBox.warning(self, "Error", "Username already exists.")
-            return
-
-        if self.db.get_user_by_email(email):
-            QMessageBox.warning(self, "Error", "Email already in use.")
-            return
-
-        # Create user
-        user = User(
-            id=str(uuid.uuid4()),
+        # Success - create user
+        new_id = f"{role[:4]}{str(uuid.uuid4())[:4]}"
+        new_user = User(
+            id=new_id,
             name=name,
+            username=username,
             email=email,
             password=hash_password(password),
             role=role,
-            username=username,
             phone=phone,
-            gender=gender,
-            date_of_birth=dob,
             responder_category=responder_category,
+            department=department,
+            is_active=1,
+            status="available"
         )
+        self.db.create_user(new_user)
+        QMessageBox.information(self, "Account Created", f"Account for {username} was successfully created! You may now log in.")
+        self.switch_view(0)
+        self.login_username.setText(username)
+        self.login_password.clear()
 
-        self.db.create_user(user)
-        QMessageBox.information(self, "Success", "Account created successfully.")
-        self.close()
-
-
-# ---------------------------------------------------------------------- Password Recovery
-class PasswordRecoveryDialog(QDialog):
-    def __init__(self, db: Database, parent=None):
-        super().__init__(parent)
-        self.db = db
-        self.init_ui()
-
-    def init_ui(self):
-        self.setWindowTitle("Password Recovery")
-        self.setFixedSize(400, 220)
-
-        layout = QFormLayout()
-        layout.setSpacing(15)
-
-        self.email_input = QLineEdit()
-        self.email_input.setPlaceholderText("Enter your registered email")
-        layout.addRow("Email:", self.email_input)
-
-        self.phone_input = QLineEdit()
-        self.phone_input.setPlaceholderText("Enter your registered phone number")
-        layout.addRow("Phone:", self.phone_input)
-
-        btn_layout = QHBoxLayout()
-        recover_btn = QPushButton("Recover")
-        recover_btn.setStyleSheet(styles.STYLES["button_style"])
-        recover_btn.clicked.connect(self.handle_recover)
-
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.setStyleSheet(styles.STYLES["danger_button_style"])
-        cancel_btn.clicked.connect(self.reject)
-
-        btn_layout.addWidget(recover_btn)
-        btn_layout.addWidget(cancel_btn)
-
-        layout.addRow(btn_layout)
-        self.setLayout(layout)
-
-    
-    def handle_recover(self):
-        email = self.email_input.text().strip()
-        phone = self.phone_input.text().strip()
+    def handle_recovery(self):
+        email = self.rec_email.text().strip()
+        phone = self.rec_phone.text().strip()
 
         if not email or not phone:
-            QMessageBox.warning(self, "Error", "Please provide both email and phone.")
+            QMessageBox.warning(self, "Recovery", "Please provide both registered email and registered phone number.")
             return
 
-        user = self.db.get_user_by_email_and_phone(email, phone)
-        if user:
-            QMessageBox.information(
-                self,
-                "Recovery Successful",
-                "Your identity was verified.\nPlease contact admin to reset your password."
-            )
-            self.accept()
-
+        user = self.db.get_user_by_email(email)
+        # Check phone match
+        if user and getattr(user, 'phone', '') and user.phone.replace('-', '').replace(' ', '') == phone.replace('-', '').replace(' ', ''):
+            self.rec_result_box.setStyleSheet("""
+                QFrame {
+                    background-color: #0d2818;
+                    border: 1px solid #14532d;
+                    border-radius: 8px;
+                    padding: 14px 16px;
+                }
+            """)
+            self.rec_result_title.setText("✓  Identity verified · sample outcome")
+            self.rec_result_title.setStyleSheet("color: #86efac;")
+            self.rec_result_msg.setText(f"Identity verified for account '{user.username}'. Please contact your system administrator to reset or re-issue your credentials.")
+            self.rec_result_msg.setStyleSheet("color: #bbf7d0;")
+            self.rec_result_box.setVisible(True)
         else:
-            QMessageBox.warning(self, "Not Found", "No user found with that email and phone.")
+            self.rec_result_box.setStyleSheet("""
+                QFrame {
+                    background-color: #3b1111;
+                    border: 1px solid #7f1d1d;
+                    border-radius: 8px;
+                    padding: 14px 16px;
+                }
+            """)
+            self.rec_result_title.setText("ⓘ  Account not found")
+            self.rec_result_title.setStyleSheet("color: #fca5a5;")
+            self.rec_result_msg.setText("No account found matching this email and phone number combination.")
+            self.rec_result_msg.setStyleSheet("color: #fecaca;")
+            self.rec_result_box.setVisible(True)
+
+
+# Backwards compatibility wrappers
+class CreateAccountWindow(QWidget):
+    def __init__(self, db, parent=None):
+        super().__init__(parent)
+        self.auth = AuthWindow()
+        self.auth.switch_view(1)
+        self.auth.show()
+
+class PasswordRecoveryDialog(QWidget):
+    def __init__(self, db, parent=None):
+        super().__init__(parent)
+        self.auth = AuthWindow()
+        self.auth.switch_view(2)
+        self.auth.show()
