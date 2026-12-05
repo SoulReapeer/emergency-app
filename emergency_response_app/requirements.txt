@@ -1,0 +1,4 @@
+# Emergency Response System (ERS) Dependencies
+# Install with: pip install -r requirements.txt
+
+PyQt5==5.15.11
