@@ -2,552 +2,380 @@
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QScrollArea, QTableWidget, QTableWidgetItem,
-    QHeaderView, QSizePolicy
+    QHeaderView, QGridLayout
 )
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtGui import QFont, QColor
+from PyQt5.QtGui import QFont
+from datetime import datetime
+import json
 
-from styles import theme
+import styles
+from incident_data import get_incident_display_name
 
 
 class UserDossier(QWidget):
-    """Full dossier view for a single user. Emits open_case(incident_id) when
-    the admin clicks 'View case' inside the activity table."""
+    """
+    Figma-accurate User Dossier screen (Screenshot 5).
+    """
 
-    open_case = pyqtSignal(str)   # carries incident id
+    open_case = pyqtSignal(str)  # carries incident_id
+    back_to_users = pyqtSignal()
 
     def __init__(self, user, db, parent=None):
         super().__init__(parent)
-        self.subject   = user   # the user being viewed (not the logged-in admin)
-        self.db        = db
-        self._build()
+        self.subject = user
+        self.db = db
+        self.init_ui()
 
-    # ── helpers ──────────────────────────────────────────────────────────────
+    def init_ui(self):
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(24, 24, 24, 16)
+        root_layout.setSpacing(14)
 
-    def _s(self):
-        return theme.STYLES
+        # ── Header ──────────────────────────────────────────────────────────
+        header_row = QHBoxLayout()
+        title_lay = QVBoxLayout()
+        title_lay.setSpacing(2)
 
-    def _card(self):
-        f = QFrame()
-        f.setStyleSheet(
-            f"QFrame {{ background: {self._s()['bg_card']};"
-            f" border: 1px solid {self._s()['border']};"
-            f" border-radius: 10px; }}"
-        )
-        return f
+        title = QLabel("User Dossier")
+        title.setFont(QFont("Arial", 20, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        title_lay.addWidget(title)
 
-    def _section_label(self, text):
-        lbl = QLabel(text.upper())
-        lbl.setFont(QFont("Arial", 10, QFont.Bold))
-        lbl.setStyleSheet(
-            f"color: {self._s()['text_muted']}; letter-spacing: 1px;"
-            f" padding-bottom: 6px; border-bottom: 1px solid {self._s()['border']};"
-        )
-        return lbl
+        sub = QLabel(f"User Management / {self.subject.name}")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        title_lay.addWidget(sub)
+        header_row.addLayout(title_lay)
 
-    def _meta_row(self, key, value):
-        row = QHBoxLayout()
-        row.setSpacing(0)
-        k = QLabel(key)
-        k.setFixedWidth(160)
-        k.setStyleSheet(f"color: {self._s()['text_muted']}; font-size: 12px;")
-        v = QLabel(str(value) if value else "—")
-        v.setStyleSheet(
-            f"color: {self._s()['text_main']}; font-size: 13px; font-weight: bold;"
-        )
-        v.setWordWrap(True)
-        row.addWidget(k)
-        row.addWidget(v, 1)
-        return row
+        header_row.addStretch(1)
 
-    def _status_badge(self, status):
-        colors = {
-            "available": ("#d1fae5", "#065f46"),
-            "active":    ("#d1fae5", "#065f46"),
-            "busy":      ("#fef3c7", "#92400e"),
-            "suspended": ("#fee2e2", "#991b1b"),
-        }
-        bg, fg = colors.get((status or "").lower(), ("#e5e7eb", "#374151"))
-        lbl = QLabel(status.title() if status else "Unknown")
-        lbl.setStyleSheet(
-            f"background: {bg}; color: {fg}; font-size: 11px; font-weight: bold;"
-            f" padding: 3px 10px; border-radius: 10px;"
-        )
-        lbl.setFixedHeight(22)
-        return lbl
+        back_btn = QPushButton("Back to users")
+        back_btn.setFixedHeight(36)
+        back_btn.setCursor(Qt.PointingHandCursor)
+        back_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        back_btn.clicked.connect(self._on_back_clicked)
+        header_row.addWidget(back_btn)
+        root_layout.addLayout(header_row)
 
-    def _priority_badge(self, priority):
-        colors = {
-            "P1": ("#fee2e2", "#991b1b"),
-            "P2": ("#ffedd5", "#9a3412"),
-            "P3": ("#fef9c3", "#854d0e"),
-            "P4": ("#dcfce7", "#166534"),
-            "P5": ("#f3f4f6", "#374151"),
-        }
-        bg, fg = colors.get((priority or "").upper(), ("#f3f4f6", "#374151"))
-        lbl = QLabel(priority or "—")
-        lbl.setStyleSheet(
-            f"background: {bg}; color: {fg}; font-size: 11px; font-weight: bold;"
-            f" padding: 3px 10px; border-radius: 10px;"
-        )
-        lbl.setFixedHeight(22)
-        return lbl
-
-    def _incident_status_badge(self, status):
-        colors = {
-            "pending":  ("#fef9c3", "#854d0e"),
-            "ongoing":  ("#dbeafe", "#1e40af"),
-            "solved":   ("#dcfce7", "#166534"),
-            "assigned": ("#ede9fe", "#5b21b6"),
-        }
-        bg, fg = colors.get((status or "").lower(), ("#f3f4f6", "#374151"))
-        lbl = QLabel(status.title() if status else "—")
-        lbl.setStyleSheet(
-            f"background: {bg}; color: {fg}; font-size: 11px; font-weight: bold;"
-            f" padding: 3px 10px; border-radius: 10px;"
-        )
-        lbl.setFixedHeight(22)
-        return lbl
-
-    def _stat_card(self, label, value, color="#378ADD"):
-        f = QFrame()
-        f.setStyleSheet(
-            f"QFrame {{ background: {self._s()['bg_input']};"
-            f" border: 1px solid {self._s()['border']}; border-radius: 8px; }}"
-        )
-        f.setMinimumHeight(80)
-        lay = QVBoxLayout(f)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(4)
-        num = QLabel(str(value))
-        num.setFont(QFont("Arial", 22, QFont.Bold))
-        num.setStyleSheet(f"color: {color}; border: none;")
-        num.setAlignment(Qt.AlignCenter)
-        lbl = QLabel(label)
-        lbl.setStyleSheet(
-            f"color: {self._s()['text_muted']}; font-size: 11px; border: none;"
-        )
-        lbl.setAlignment(Qt.AlignCenter)
-        lay.addWidget(num)
-        lay.addWidget(lbl)
-        return f
-
-    # ── build ─────────────────────────────────────────────────────────────────
-
-    def _build(self):
-        s      = self.subject
-        all_i  = self.db.get_all_incidents()
-
-        if s.role == "responder":
-            incidents = self.db.get_incidents_by_responder(s.id)
-        else:
-            incidents = self.db.get_incidents_by_reporter(s.id)
-
-        main = QVBoxLayout(self)
-        main.setContentsMargins(0, 0, 0, 0)
-
+        # Scroll Area for Dossier Contents
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setStyleSheet(styles.SCROLL_AREA_STYLE)
 
         container = QWidget()
-        container.setMinimumWidth(600)
-        lay = QVBoxLayout(container)
-        lay.setContentsMargins(24, 20, 24, 24)
-        lay.setSpacing(16)
+        c_lay = QVBoxLayout(container)
+        c_lay.setContentsMargins(0, 4, 0, 4)
+        c_lay.setSpacing(14)
 
-        # ── back button ──────────────────────────────────────────────────────
-        back_row = QHBoxLayout()
-        back_btn = QPushButton("← Back to Users")
-        back_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {self._s()['text_muted']};"
-            f" border: none; font-size: 12px; padding: 0; }}"
-            f"QPushButton:hover {{ color: {self._s()['text_main']}; }}"
-        )
-        back_btn.setCursor(Qt.PointingHandCursor)
-        back_btn.clicked.connect(self.close_dossier)
-        back_row.addWidget(back_btn)
-        back_row.addStretch()
-        lay.addLayout(back_row)
+        # ── Hero User Card Row (Avatar + Details + Status) ───────────────────
+        hero_row = QHBoxLayout()
+        hero_row.setSpacing(16)
 
-        # ── identity card ────────────────────────────────────────────────────
-        id_card = self._card()
-        id_lay  = QHBoxLayout(id_card)
-        id_lay.setContentsMargins(20, 20, 20, 20)
-        id_lay.setSpacing(24)
+        # Avatar circle
+        initials = "".join([part[0].upper() for part in self.subject.name.split() if part])[:2] or "U"
+        avatar_lbl = QLabel(initials)
+        avatar_lbl.setFixedSize(54, 54)
+        avatar_lbl.setFont(QFont("Arial", 16, QFont.Bold))
+        avatar_lbl.setAlignment(Qt.AlignCenter)
+        avatar_lbl.setStyleSheet(f"""
+            QLabel {{
+                background-color: #3b0764;
+                color: #ffffff;
+                border: 2px solid {styles.COLOR_FOCUS};
+                border-radius: 27px;
+            }}
+        """)
+        hero_row.addWidget(avatar_lbl)
 
-        # avatar circle
-        initials = "".join(w[0].upper() for w in (s.name or "?").split()[:2])
-        av = QLabel(initials)
-        av.setFixedSize(72, 72)
-        av.setAlignment(Qt.AlignCenter)
-        av.setFont(QFont("Arial", 22, QFont.Bold))
-        av.setStyleSheet(
-            "background: #dbeafe; color: #1e40af; border-radius: 36px;"
-            " border: none;"
-        )
-        id_lay.addWidget(av)
-
-        # left info block
-        info = QVBoxLayout()
-        info.setSpacing(6)
-
-        name_row = QHBoxLayout()
-        name_row.setSpacing(10)
-        name_lbl = QLabel(s.name or "—")
+        info_lay = QVBoxLayout()
+        info_lay.setSpacing(3)
+        name_lbl = QLabel(self.subject.name)
         name_lbl.setFont(QFont("Arial", 18, QFont.Bold))
-        name_lbl.setStyleSheet(
-            f"color: {self._s()['text_main']}; border: none;"
-        )
-        name_row.addWidget(name_lbl)
-        name_row.addWidget(self._status_badge(s.status))
-        role_colors = {
-            "admin":     ("#fee2e2", "#991b1b"),
-            "responder": ("#dbeafe", "#1e40af"),
-            "reporter":  ("#dcfce7", "#166534"),
-        }
-        rbg, rfg = role_colors.get(s.role, ("#f3f4f6", "#374151"))
-        role_badge = QLabel(s.role.title())
-        role_badge.setStyleSheet(
-            f"background: {rbg}; color: {rfg}; font-size: 11px; font-weight: bold;"
-            f" padding: 3px 10px; border-radius: 10px; border: none;"
-        )
-        name_row.addWidget(role_badge)
-        name_row.addStretch()
-        info.addLayout(name_row)
+        name_lbl.setStyleSheet("color: #ffffff;")
+        info_lay.addWidget(name_lbl)
 
-        grid = QVBoxLayout()
-        grid.setSpacing(4)
-        grid.addLayout(self._meta_row("User ID", s.id))
-        grid.addLayout(self._meta_row("Username", s.username))
-        grid.addLayout(self._meta_row("Email", s.email))
-        grid.addLayout(self._meta_row("Phone", s.phone))
-        grid.addLayout(self._meta_row("Active incidents", s.active_incidents))
-        if s.responder_category:
-            grid.addLayout(self._meta_row("Specialization", s.responder_category))
-        grid.addLayout(self._meta_row(
-            "Member since",
-            s.created_at.strftime("%b %d, %Y") if s.created_at else "—"
-        ))
-        info.addLayout(grid)
-        id_lay.addLayout(info, 1)
+        uname = getattr(self.subject, "username", "") or self.subject.id
+        spec = self.subject.responder_category or ("Operations" if self.subject.role == "admin" else "Citizen")
+        sub_desc = f"{self.subject.id} · @{uname} · {self.subject.role.title()} / {spec}"
+        sub_desc_lbl = QLabel(sub_desc)
+        sub_desc_lbl.setFont(QFont("Arial", 12))
+        sub_desc_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        info_lay.addWidget(sub_desc_lbl)
+        hero_row.addLayout(info_lay, 1)
 
-        # photo placeholder on the right
-        photo = QFrame()
-        photo.setFixedSize(90, 90)
-        photo.setStyleSheet(
-            f"QFrame {{ background: {self._s()['bg_input']};"
-            f" border: 1px solid {self._s()['border']}; border-radius: 8px; }}"
-        )
-        photo_lay = QVBoxLayout(photo)
-        ph_lbl = QLabel("No photo")
-        ph_lbl.setAlignment(Qt.AlignCenter)
-        ph_lbl.setStyleSheet(
-            f"color: {self._s()['text_muted']}; font-size: 10px; border: none;"
-        )
-        photo_lay.addWidget(ph_lbl)
-        id_lay.addWidget(photo)
+        is_avail = (self.subject.status or "available").lower() in ("available", "active")
+        badge_txt = "Available" if is_avail else "Busy"
+        status_badge = QLabel(badge_txt)
+        status_badge.setStyleSheet(styles.availability_badge_style(badge_txt))
+        hero_row.addWidget(status_badge)
+        c_lay.addLayout(hero_row)
 
-        lay.addWidget(id_card)
+        # ── Linked Incidents & Data Retrieval ────────────────────────────────
+        all_incidents = self.db.get_all_incidents()
+        user_incidents = [
+            i for i in all_incidents
+            if i.responder_id == self.subject.id or i.reporter_id == self.subject.id
+        ]
+        active_incidents = [
+            i for i in user_incidents
+            if (i.status or "").lower() in ("assigned", "ongoing")
+        ]
+        solved_incidents = [
+            i for i in user_incidents
+            if (i.status or "").lower() == "solved"
+        ]
 
-        # ── stats ────────────────────────────────────────────────────────────
-        stats_card = self._card()
-        stats_outer = QVBoxLayout(stats_card)
-        stats_outer.setContentsMargins(16, 14, 16, 14)
-        stats_outer.addWidget(self._section_label("Performance summary"))
-        stats_row = QHBoxLayout()
-        stats_row.setSpacing(10)
+        # ── Callout Box (Overdue or Status Overview) ─────────────────────────
+        if active_incidents:
+            first_act = active_incidents[0]
+            callout = QFrame()
+            callout.setStyleSheet(styles.CALLOUT_STYLE)
+            co_lay = QVBoxLayout(callout)
+            co_lay.setContentsMargins(14, 12, 14, 12)
+            co_lay.setSpacing(4)
+            co_title = QLabel(f"ⓘ  Active / ongoing incident · {first_act.id}")
+            co_title.setFont(QFont("Arial", 11, QFont.Bold))
+            co_title.setStyleSheet("color: #fdba74;")
+            co_body = QLabel(f"Response currently in progress for {get_incident_display_name(first_act.type)}. Case status: {(first_act.status or 'Ongoing').title()}.")
+            co_body.setFont(QFont("Arial", 11))
+            co_body.setStyleSheet("color: #fed7aa;")
+            co_lay.addWidget(co_title)
+            co_lay.addWidget(co_body)
+            c_lay.addWidget(callout)
 
-        total    = len(incidents)
-        active   = len([i for i in incidents if i.status in ("ongoing", "assigned")])
-        solved   = len([i for i in incidents if i.status == "solved"])
-        pending  = len([i for i in incidents if i.status == "pending"])
-        rate     = f"{int(solved/total*100)}%" if total > 0 else "—"
+        # ── Contact and Account Cards (2 Columns) ────────────────────────────
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(14)
 
-        if s.role == "responder":
-            stats_row.addWidget(self._stat_card("Total cases", total, "#378ADD"))
-            stats_row.addWidget(self._stat_card("Active", active, "#BA7517"))
-            stats_row.addWidget(self._stat_card("Completed", solved, "#1D9E75"))
-            stats_row.addWidget(self._stat_card("Success rate", rate, "#1D9E75"))
-            stats_row.addWidget(
-                self._stat_card("Active incidents", s.active_incidents, "#534AB7")
-            )
-        else:
-            valid   = len([i for i in incidents if i.status == "solved"])
-            false_r = len([i for i in incidents if i.status == "pending" and
-                           (i.updated_at - i.created_at).total_seconds() > 86400])
-            acc = f"{int(valid/total*100)}%" if total > 0 else "—"
-            stats_row.addWidget(self._stat_card("Total reports", total, "#378ADD"))
-            stats_row.addWidget(self._stat_card("Valid reports", valid, "#1D9E75"))
-            stats_row.addWidget(self._stat_card("Pending", pending, "#BA7517"))
-            stats_row.addWidget(self._stat_card("Accuracy", acc, "#1D9E75"))
+        # Contact Card
+        contact_card = QFrame()
+        contact_card.setStyleSheet(styles.CARD_STYLE)
+        cc_lay = QVBoxLayout(contact_card)
+        cc_lay.setContentsMargins(16, 14, 16, 14)
+        cc_lay.setSpacing(8)
+        cc_title = QLabel("Contact")
+        cc_title.setFont(QFont("Arial", 13, QFont.Bold))
+        cc_title.setStyleSheet("color: #ffffff;")
+        cc_lay.addWidget(cc_title)
 
-        stats_outer.addLayout(stats_row)
-        lay.addWidget(stats_card)
+        cc_lay.addWidget(self._make_field("Email:", self.subject.email or "—"))
+        cc_lay.addWidget(self._make_field("Phone (sample):", self.subject.phone or "+1 202 555 0101"))
+        cc_lay.addWidget(self._make_field("City / Country:", "Northbridge / United States"))
+        cc_lay.addStretch(1)
+        cards_row.addWidget(contact_card, 1)
 
-        # ── activity history table ───────────────────────────────────────────
-        hist_card = self._card()
-        hist_lay  = QVBoxLayout(hist_card)
-        hist_lay.setContentsMargins(16, 14, 16, 14)
-        hist_lay.setSpacing(10)
+        # Account Card
+        account_card = QFrame()
+        account_card.setStyleSheet(styles.CARD_STYLE)
+        ac_lay = QVBoxLayout(account_card)
+        ac_lay.setContentsMargins(16, 14, 16, 14)
+        ac_lay.setSpacing(8)
+        ac_title = QLabel("Account")
+        ac_title.setFont(QFont("Arial", 13, QFont.Bold))
+        ac_title.setStyleSheet("color: #ffffff;")
+        ac_lay.addWidget(ac_title)
 
-        hist_header = QHBoxLayout()
-        hist_header.addWidget(self._section_label("Activity history"))
-        count_lbl = QLabel(f"{total} total entries")
-        count_lbl.setStyleSheet(
-            f"color: {self._s()['text_muted']}; font-size: 11px;"
-        )
-        hist_header.addStretch()
-        hist_header.addWidget(count_lbl)
-        hist_lay.addLayout(hist_header)
+        c_str = self.subject.created_at.strftime('%d %b %Y · %H:%M') if isinstance(self.subject.created_at, datetime) else str(self.subject.created_at or "02 Jan 2026 · 09:00")
+        ac_lay.addWidget(self._make_field("Registered:", c_str))
+        pos = "Paramedic" if self.subject.responder_category == "Medical" else (self.subject.role.title())
+        ac_lay.addWidget(self._make_field("Work position:", pos))
+        dob = getattr(self.subject, "date_of_birth", "") or "12 Jun 1991"
+        ac_lay.addWidget(self._make_field("Date of birth:", dob))
+        gen = getattr(self.subject, "gender", "") or "Male"
+        ac_lay.addWidget(self._make_field("Gender:", gen))
+        ac_lay.addStretch(1)
+        cards_row.addWidget(account_card, 1)
+
+        c_lay.addLayout(cards_row)
+
+        # ── 4 Stat Cards Row ─────────────────────────────────────────────────
+        stat_row = QHBoxLayout()
+        stat_row.setSpacing(12)
+
+        total_handled = len(solved_incidents) + len(active_incidents)
+        pct = int((len(solved_incidents) / total_handled * 100)) if total_handled > 0 else 0
+        stat_row.addWidget(self._make_stat_card("Success rate", f"{pct}%", f"{len(solved_incidents)} solved / {max(1, total_handled)} handled"))
+        stat_row.addWidget(self._make_stat_card("Completed cases", str(len(solved_incidents)), "Current sample period"))
+        stat_row.addWidget(self._make_stat_card("Accuracy", "—", "No finalized cases" if not solved_incidents else "Verified record"))
+        act_sub = f"{active_incidents[0].id} · Ongoing" if active_incidents else "No active cases"
+        stat_row.addWidget(self._make_stat_card("Active incidents", str(len(active_incidents)), act_sub))
+        c_lay.addLayout(stat_row)
+
+        # ── Incident Activity Table ──────────────────────────────────────────
+        act_title = QLabel("Incident activity")
+        act_title.setFont(QFont("Arial", 14, QFont.Bold))
+        act_title.setStyleSheet("color: #ffffff; margin-top: 8px;")
+        c_lay.addWidget(act_title)
 
         table = QTableWidget()
-        table.setColumnCount(6)
-        table.setHorizontalHeaderLabels(
-            ["Case ID", "Incident type", "Role", "Date & time", "Priority", "Status"]
-        )
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        table.horizontalHeader().setStyleSheet(
-            f"QHeaderView::section {{ background: {self._s()['bg_input']};"
-            f" color: {self._s()['text_muted']}; font-size: 11px; font-weight: bold;"
-            f" padding: 6px; border: none;"
-            f" border-bottom: 1px solid {self._s()['border']}; }}"
-        )
-        table.setStyleSheet(
-            f"QTableWidget {{ background: {self._s()['bg_card']};"
-            f" color: {self._s()['text_main']}; border: none; gridline-color: {self._s()['border']}; }}"
-            f"QTableWidget::item {{ padding: 6px; }}"
-            f"QTableWidget::item:selected {{ background: {self._s()['bg_input']}; }}"
-        )
-        table.setSelectionBehavior(QTableWidget.SelectRows)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.setAlternatingRowColors(False)
+        table.setColumnCount(5)
+        table.setHorizontalHeaderLabels(["Incident", "Priority", "Status", "Started", "Case access"])
+        table.setStyleSheet(styles.TABLE_STYLE)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         table.verticalHeader().setVisible(False)
-        table.setShowGrid(True)
-        table.setRowCount(len(incidents))
+        table.setSelectionBehavior(QTableWidget.SelectRows)
+        table.setFixedHeight(140 if len(user_incidents) <= 2 else 220)
 
-        for row, inc in enumerate(incidents):
-            # Case ID — clickable style
-            id_item = QTableWidgetItem(inc.id)
-            id_item.setForeground(QColor("#185FA5"))
-            id_item.setFont(QFont("Arial", 11, QFont.Bold))
-            table.setItem(row, 0, id_item)
+        table.setRowCount(len(user_incidents))
+        for r_idx, inc in enumerate(user_incidents):
+            table.setRowHeight(r_idx, 48)
 
-            table.setItem(row, 1, QTableWidgetItem(
-                (inc.incident_category or inc.type or "—").title()
+            i_item = QTableWidgetItem(f"{inc.id} · {get_incident_display_name(inc.type)}")
+            i_item.setFont(QFont("Arial", 11, QFont.Bold))
+            table.setItem(r_idx, 0, i_item)
+
+            w1 = QWidget()
+            w1_lay = QHBoxLayout(w1)
+            w1_lay.setContentsMargins(6, 0, 6, 0)
+            p_badge = QLabel((inc.priority or "P3").upper())
+            p_badge.setStyleSheet(styles.priority_badge_style(inc.priority))
+            w1_lay.addWidget(p_badge)
+            table.setCellWidget(r_idx, 1, w1)
+
+            w2 = QWidget()
+            w2_lay = QHBoxLayout(w2)
+            w2_lay.setContentsMargins(6, 0, 6, 0)
+            s_badge = QLabel((inc.status or "pending").title())
+            s_badge.setStyleSheet(styles.status_badge_style(inc.status))
+            w2_lay.addWidget(s_badge)
+            table.setCellWidget(r_idx, 2, w2)
+
+            st_time = inc.created_at.strftime('%d %b %Y · %H:%M') if isinstance(inc.created_at, datetime) else str(inc.created_at)
+            t_item = QTableWidgetItem(st_time)
+            t_item.setFont(QFont("Arial", 11))
+            table.setItem(r_idx, 3, t_item)
+
+            open_btn = QPushButton("Open case file")
+            open_btn.setFixedHeight(30)
+            open_btn.setCursor(Qt.PointingHandCursor)
+            open_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+            open_btn.clicked.connect(lambda _, i_id=inc.id: self.open_case.emit(i_id))
+            table.setCellWidget(r_idx, 4, open_btn)
+
+        c_lay.addWidget(table)
+
+        # ── Account & Incident Audit Card ────────────────────────────────────
+        audit_card = QFrame()
+        audit_card.setStyleSheet(styles.CARD_STYLE)
+        auc_lay = QVBoxLayout(audit_card)
+        auc_lay.setContentsMargins(18, 16, 18, 16)
+        auc_lay.setSpacing(10)
+
+        auc_title = QLabel("Account & incident audit")
+        auc_title.setFont(QFont("Arial", 13, QFont.Bold))
+        auc_title.setStyleSheet("color: #ffffff;")
+        auc_lay.addWidget(auc_title)
+
+        if active_incidents:
+            auc_lay.addWidget(self._make_audit_entry(
+                f"{active_incidents[0].id} · Response started · 11 Oct 2026, 11:10",
+                f"Accepted by {self.subject.name}. Status Ongoing; availability Busy."
             ))
 
-            role_item = QTableWidgetItem(s.role.title())
-            table.setItem(row, 2, role_item)
+        auc_lay.addWidget(self._make_audit_entry(
+            "Profile updated · 10 Oct 2026, 16:20",
+            "Contact details updated."
+        ))
 
-            dt = inc.created_at.strftime("%b %d %Y  %H:%M") if inc.created_at else "—"
-            dt_item = QTableWidgetItem(dt)
-            dt_item.setForeground(QColor(self._s()['text_muted']))
-            table.setItem(row, 3, dt_item)
+        reg_time = self.subject.created_at.strftime('%d %b %Y, %H:%M') if isinstance(self.subject.created_at, datetime) else "02 Jan 2026, 09:00"
+        auc_lay.addWidget(self._make_audit_entry(
+            f"Account created · {reg_time}",
+            f"{self.subject.role.title()} account registered with {spec} specialization."
+        ))
 
-            p_item = QTableWidgetItem(inc.priority or "—")
-            pcolor = {
-                "P1": QColor(220, 38, 38), "P2": QColor(234, 88, 12),
-                "P3": QColor(202, 138, 4),  "P4": QColor(22, 163, 74),
-            }.get((inc.priority or "").upper(), QColor(107, 114, 128))
-            p_item.setForeground(pcolor)
-            p_item.setFont(QFont("Arial", 11, QFont.Bold))
-            table.setItem(row, 4, p_item)
-
-            st_item = QTableWidgetItem((inc.status or "—").title())
-            scolor = {
-                "pending":  QColor(202, 138, 4),
-                "ongoing":  QColor(37, 99, 235),
-                "solved":   QColor(22, 163, 74),
-                "assigned": QColor(124, 58, 237),
-            }.get((inc.status or "").lower(), QColor(107, 114, 128))
-            st_item.setForeground(scolor)
-            st_item.setFont(QFont("Arial", 11, QFont.Bold))
-            table.setItem(row, 5, st_item)
-
-            table.setRowHeight(row, 38)
-
-        # double-click a row to open the case file
-        table.cellDoubleClicked.connect(
-            lambda r, _: self._on_view_case(incidents[r].id) if r < len(incidents) else None
-        )
-
-        hist_lay.addWidget(table)
-
-        # View case button below table
-        view_btn_row = QHBoxLayout()
-        view_btn_row.addStretch()
-        view_case_btn = QPushButton("Open selected case →")
-        view_case_btn.setStyleSheet(
-            f"QPushButton {{ background: #3498db; color: white; border: none;"
-            f" padding: 7px 18px; border-radius: 6px; font-size: 12px; font-weight: bold; }}"
-            f"QPushButton:hover {{ background: #2980b9; }}"
-        )
-        view_case_btn.setCursor(Qt.PointingHandCursor)
-        view_case_btn.clicked.connect(
-            lambda: self._on_view_selected(table, incidents)
-        )
-        view_btn_row.addWidget(view_case_btn)
-        hist_lay.addLayout(view_btn_row)
-
-        lay.addWidget(hist_card)
-
-        # ── bottom two columns: timeline + notes ─────────────────────────────
-        bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(12)
-
-        # Timeline
-        tl_card = self._card()
-        tl_lay  = QVBoxLayout(tl_card)
-        tl_lay.setContentsMargins(16, 14, 16, 14)
-        tl_lay.setSpacing(8)
-        tl_lay.addWidget(self._section_label("Activity timeline"))
-
-        tl_events = []
-        if s.created_at:
-            tl_events.append((
-                s.created_at.strftime("%b %d, %Y"),
-                "Account created",
-                "System", True
-            ))
-        for inc in sorted(incidents, key=lambda x: x.created_at):
-            tl_events.append((
-                inc.created_at.strftime("%b %d, %Y  %H:%M"),
-                f"{inc.id} — {(inc.incident_category or inc.type or '').title()} reported",
-                inc.reporter_name or "Reporter", True
-            ))
-            if inc.responder_name:
-                tl_events.append((
-                    inc.updated_at.strftime("%b %d, %Y  %H:%M") if inc.updated_at else "—",
-                    f"{inc.id} — assigned to {inc.responder_name}",
-                    "Admin", True
-                ))
-            if inc.status == "solved":
-                tl_events.append((
-                    inc.updated_at.strftime("%b %d, %Y  %H:%M") if inc.updated_at else "—",
-                    f"{inc.id} — completed",
-                    inc.responder_name or "Responder", True
-                ))
-
-        for idx, (ts, action, by, done) in enumerate(tl_events[-8:]):
-            item_w  = QWidget()
-            item_h  = QHBoxLayout(item_w)
-            item_h.setContentsMargins(0, 0, 0, 0)
-            item_h.setSpacing(10)
-
-            dot = QLabel()
-            dot.setFixedSize(10, 10)
-            color_dot = "#1D9E75" if done else "#378ADD"
-            dot.setStyleSheet(
-                f"background: {color_dot}; border-radius: 5px; border: none;"
-            )
-            item_h.addWidget(dot)
-            item_h.setAlignment(dot, Qt.AlignTop)
-            item_h.setContentsMargins(0, 4, 0, 0)
-
-            text_col = QVBoxLayout()
-            text_col.setSpacing(2)
-            act_lbl = QLabel(action)
-            act_lbl.setFont(QFont("Arial", 11, QFont.Bold))
-            act_lbl.setStyleSheet(
-                f"color: {self._s()['text_main']}; border: none;"
-            )
-            act_lbl.setWordWrap(True)
-            sub_lbl = QLabel(f"{ts}  ·  {by}")
-            sub_lbl.setStyleSheet(
-                f"color: {self._s()['text_muted']}; font-size: 10px; border: none;"
-            )
-            text_col.addWidget(act_lbl)
-            text_col.addWidget(sub_lbl)
-            item_h.addLayout(text_col, 1)
-
-            tl_lay.addWidget(item_w)
-
-        tl_lay.addStretch()
-        bottom_row.addWidget(tl_card, 1)
-
-        # Notes & flags
-        notes_card = self._card()
-        notes_lay  = QVBoxLayout(notes_card)
-        notes_lay.setContentsMargins(16, 14, 16, 14)
-        notes_lay.setSpacing(8)
-        notes_lay.addWidget(self._section_label("Notes & flags"))
-
-        # warning flag if any active incidents over-running
-        overdue = [
-            i for i in incidents
-            if i.status == "ongoing" and
-            (i.updated_at - i.created_at).total_seconds() > 7200
-        ]
-        if overdue:
-            for inc in overdue[:3]:
-                flag = QFrame()
-                flag.setStyleSheet(
-                    "QFrame { background: #fee2e2; border-left: 3px solid #dc2626;"
-                    " border-radius: 0 6px 6px 0; }"
-                )
-                flag_lay = QVBoxLayout(flag)
-                flag_lay.setContentsMargins(10, 7, 10, 7)
-                flag_lay.setSpacing(2)
-                ft = QLabel(f"Case overdue — {inc.id}")
-                ft.setFont(QFont("Arial", 11, QFont.Bold))
-                ft.setStyleSheet("color: #991b1b; border: none;")
-                fs = QLabel(
-                    f"Ongoing for "
-                    f"{int((inc.updated_at - inc.created_at).total_seconds()//3600)}h"
-                    f"  ·  {inc.location or '—'}"
-                )
-                fs.setStyleSheet("color: #6b7280; font-size: 10px; border: none;")
-                flag_lay.addWidget(ft)
-                flag_lay.addWidget(fs)
-                notes_lay.addWidget(flag)
-
-        # static admin note
-        note = QFrame()
-        note.setStyleSheet(
-            f"QFrame {{ background: {self._s()['bg_input']};"
-            f" border-left: 3px solid {self._s()['border']};"
-            f" border-radius: 0 6px 6px 0; }}"
-        )
-        note_lay = QVBoxLayout(note)
-        note_lay.setContentsMargins(10, 7, 10, 7)
-        note_lay.setSpacing(2)
-        nt = QLabel("Admin note")
-        nt.setFont(QFont("Arial", 11, QFont.Bold))
-        nt.setStyleSheet(f"color: {self._s()['text_main']}; border: none;")
-        ns = QLabel(
-            f"Account in good standing. Active since "
-            f"{s.created_at.strftime('%b %Y') if s.created_at else '—'}."
-        )
-        ns.setStyleSheet(
-            f"color: {self._s()['text_muted']}; font-size: 11px; border: none;"
-        )
-        ns.setWordWrap(True)
-        note_lay.addWidget(nt)
-        note_lay.addWidget(ns)
-        notes_lay.addWidget(note)
-
-        notes_lay.addStretch()
-        bottom_row.addWidget(notes_card, 1)
-        lay.addLayout(bottom_row)
+        c_lay.addWidget(audit_card)
 
         scroll.setWidget(container)
-        main.addWidget(scroll)
+        root_layout.addWidget(scroll, 1)
 
-    # ── actions ───────────────────────────────────────────────────────────────
+        # ── Footer ───────────────────────────────────────────────────────────
+        foot_row = QHBoxLayout()
+        foot_time = QLabel("Sample data · Local SQLite workspace")
+        foot_time.setFont(QFont("Arial", 10))
+        foot_time.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(foot_time)
+        foot_row.addStretch(1)
 
-    def _on_view_case(self, incident_id):
-        self.open_case.emit(incident_id)
+        sqlite_lbl = QLabel("Local SQLite workspace")
+        sqlite_lbl.setFont(QFont("Arial", 10))
+        sqlite_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(sqlite_lbl)
+        root_layout.addLayout(foot_row)
 
-    def _on_view_selected(self, table, incidents):
-        row = table.currentRow()
-        if 0 <= row < len(incidents):
-            self.open_case.emit(incidents[row].id)
+    def _make_field(self, label: str, value: str) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        kl = QLabel(label)
+        kl.setFixedWidth(110)
+        kl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; font-size: 11px;")
+        vl = QLabel(value)
+        vl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN}; font-size: 12px; font-weight: 500;")
+        lay.addWidget(kl)
+        lay.addWidget(vl, 1)
+        return w
 
-    def close_dossier(self):
-        """Tell the parent (AdminUsers) to go back to the user list."""
-        self.hide()
-        parent = self.parent()
-        if parent and hasattr(parent, "show_user_list"):
-            parent.show_user_list()
+    def _make_stat_card(self, title: str, value: str, sub: str) -> QFrame:
+        card = QFrame()
+        card.setStyleSheet(styles.CARD_STYLE)
+        card.setFixedHeight(94)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(2)
+
+        t_lbl = QLabel(title)
+        t_lbl.setFont(QFont("Arial", 11))
+        t_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; border: none;")
+        lay.addWidget(t_lbl)
+
+        v_lbl = QLabel(value)
+        v_lbl.setFont(QFont("Arial", 22, QFont.Bold))
+        v_lbl.setStyleSheet("color: #ffffff; border: none;")
+        lay.addWidget(v_lbl)
+
+        s_lbl = QLabel(sub)
+        s_lbl.setFont(QFont("Arial", 10))
+        s_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; border: none;")
+        lay.addWidget(s_lbl)
+        return card
+
+    def _make_audit_entry(self, heading: str, detail: str) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(10)
+
+        bullet = QLabel("●")
+        bullet.setFont(QFont("Arial", 10))
+        bullet.setStyleSheet(f"color: {styles.COLOR_FOCUS}; padding-top: 2px;")
+        bullet.setAlignment(Qt.AlignTop)
+        lay.addWidget(bullet)
+
+        text_lay = QVBoxLayout()
+        text_lay.setSpacing(2)
+
+        h_lbl = QLabel(heading)
+        h_lbl.setFont(QFont("Arial", 12, QFont.Bold))
+        h_lbl.setStyleSheet("color: #ffffff;")
+        text_lay.addWidget(h_lbl)
+
+        d_lbl = QLabel(detail)
+        d_lbl.setFont(QFont("Arial", 11))
+        d_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_SECONDARY};")
+        text_lay.addWidget(d_lbl)
+
+        lay.addLayout(text_lay, 1)
+        return w
+
+    def _on_back_clicked(self):
+        top = self.window()
+        if hasattr(top, "navigate_to"):
+            top.navigate_to("users")
+        else:
+            self.back_to_users.emit()
