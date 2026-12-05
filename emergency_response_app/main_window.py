@@ -1,4 +1,4 @@
-#main_window.py
+# main_window.py
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QMessageBox,
     QLabel, QPushButton, QFrame, QStackedWidget
@@ -19,8 +19,12 @@ from responder.responder_available_page import ResponderAvailablePage
 from admin.admin_analytics import AdminAnalytics
 from admin.user_dossier import UserDossier
 from admin.case_file import CaseFile
+from dispatcher.dispatcher_dashboard import DispatcherDashboard
+from dispatcher.dispatcher_incidents import DispatcherIncidents
+from dispatcher.dispatcher_responders import DispatcherResponders
+from dispatcher.dispatcher_history import DispatcherHistory
 import styles
-from styles import theme
+from dialogs import ConfirmationDialog
 
 
 class MainWindow(QMainWindow):
@@ -43,378 +47,349 @@ class MainWindow(QMainWindow):
         self.admin_analytics_view = None
         self.user_dossier_view = None
         self.case_file_view = None
+        self.dispatcher_incidents_view = None
+        self.dispatcher_responders_view = None
+        self.dispatcher_history_view = None
+
+        self._nav_buttons = {}
         self.init_ui()
 
-    # ---------------------------------------------------------------
     def init_ui(self):
-        self.setWindowTitle(f"Emergency Response System - {self.user.name}")
-        self.setGeometry(100, 100, 1400, 900)
-        self.showMaximized()
+        role_label = self.user.role.title()
+        self.setWindowTitle(f"ERS — {role_label} workspace")
+        self.resize(1340, 860)
+        self.setMinimumSize(1100, 720)
+        self.setStyleSheet(f"background-color: {styles.COLOR_BG_MAIN};")
 
         self.central_widget = QWidget()
+        self.central_widget.setStyleSheet(f"background-color: {styles.COLOR_BG_MAIN};")
         self.setCentralWidget(self.central_widget)
 
-        main_layout = QHBoxLayout()
+        main_layout = QHBoxLayout(self.central_widget)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
-        self.central_widget.setLayout(main_layout)
 
-        # Sidebar on the left
+        # Sidebar on the left (208px fixed width per UI kit)
         self.sidebar = self.create_sidebar()
         main_layout.addWidget(self.sidebar)
 
         # Main stacked content area on the right
         self.content_area = QStackedWidget()
+        self.content_area.setStyleSheet(f"""
+            QStackedWidget {{
+                background-color: {styles.COLOR_BG_MAIN};
+                border: none;
+            }}
+        """)
         main_layout.addWidget(self.content_area, 1)
 
         # Setup role-specific dashboard and pages
         self.setup_dashboard()
 
-        # Register for theme changes and apply initial theme
-        theme.register(self.apply_theme)
-        self.apply_theme()
-
-    def apply_theme(self):
-        """Repaint the main window shell when theme changes."""
-        s = theme.STYLES
-        bg = s['bg_main']
-        self.central_widget.setStyleSheet(f"background-color: {bg};")
-        self.content_area.setStyleSheet(
-            f"QStackedWidget {{ background-color: {bg}; border: none; }}"
-        )
-
-        sidebar_bg   = s['sidebar_bg']
-        sidebar_hdr  = s['sidebar_header']
-        sidebar_hvr  = s['sidebar_hover']
-        sidebar_bdr  = s['sidebar_border']
-        text_color   = '#ffffff' if s['is_dark'] else '#ffffff'
-
-        self.sidebar.setStyleSheet(
-            f"QFrame {{ background-color: {sidebar_bg}; color: {text_color}; border: none; }}"
-        )
-        self._sidebar_user_section.setStyleSheet(
-            f"QFrame {{ background-color: {sidebar_hdr}; border-bottom: 2px solid {sidebar_bdr}; }}"
-        )
-
-        # Update theme toggle button label
-        self._theme_btn.setText("☀️  Light Mode" if s['is_dark'] else "🌙  Dark Mode")
-        self._theme_btn.setStyleSheet(self._theme_btn_style(s['is_dark']))
-
-        # Refresh nav button styles
-        for btn in self.sidebar.findChildren(QPushButton):
-            if btn.property("nav_btn") and not btn.property("is_logout") and not btn.property("is_theme"):
-                btn.setStyleSheet(self._nav_btn_style(sidebar_hvr))
-
-    def _nav_btn_style(self, hover_color):
-        return f"""
-            QPushButton {{
-                background-color: transparent;
-                color: white;
-                border: none;
-                padding: 16px 22px;
-                text-align: left;
-                border-radius: 0px;
-                font-size: 15px;
-                font-weight: bold;
-            }}
-            QPushButton:hover {{
-                background-color: {hover_color};
-                border-left: 4px solid #3498db;
-            }}
-        """
-
-    def _theme_btn_style(self, is_dark):
-        return """
-            QPushButton {
-                background-color: transparent;
-                color: white;
-                border: none;
-                padding: 15px 20px;
-                text-align: left;
-                font-size: 14px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #3498db;
-                border-left: 4px solid #2980b9;
-            }
-        """
-
-    # ---------------------------------------------------------------
     def create_sidebar(self) -> QFrame:
         sidebar = QFrame()
+        sidebar.setFixedWidth(208)
+        sidebar.setStyleSheet(f"""
+            QFrame {{
+                background-color: {styles.COLOR_BG_SIDEBAR};
+                border-right: 1px solid #2d2636;
+            }}
+        """)
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(12, 20, 12, 16)
+        layout.setSpacing(6)
 
-        # ---------- User header area ----------
-        self._sidebar_user_section = QFrame()
-        user_layout = QVBoxLayout()
-        user_layout.setContentsMargins(20, 30, 20, 30)
+        # ── Top Logo & Title (Screenshots 1, 9, 14, 20) ──────────────────────
+        brand_container = QWidget()
+        brand_lay = QVBoxLayout(brand_container)
+        brand_lay.setContentsMargins(8, 4, 8, 16)
+        brand_lay.setSpacing(2)
 
-        avatar_label = QLabel("👤")
-        avatar_label.setAlignment(Qt.AlignCenter)
-        avatar_label.setStyleSheet("font-size: 40px; margin-bottom: 10px;")
+        logo_lbl = QLabel("ERS")
+        logo_lbl.setFont(QFont("Arial", 18, QFont.Bold))
+        logo_lbl.setStyleSheet("color: #ffffff; border: none;")
+        brand_lay.addWidget(logo_lbl)
 
-        user_name = QLabel(self.user.name)
-        user_name.setAlignment(Qt.AlignCenter)
-        user_name.setFont(QFont("Arial", 14, QFont.Bold))
-        user_name.setStyleSheet("color: white; margin-bottom: 5px;")
+        sub_logo = QLabel("Emergency Response System")
+        sub_logo.setFont(QFont("Arial", 10))
+        sub_logo.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; border: none;")
+        brand_lay.addWidget(sub_logo)
 
-        user_role = QLabel(self.user.role.title())
-        user_role.setAlignment(Qt.AlignCenter)
-        user_role.setFont(QFont("Arial", 11))
-        user_role.setStyleSheet("color: #bdc3c7;")
+        layout.addWidget(brand_container)
 
-        user_layout.addWidget(avatar_label)
-        user_layout.addWidget(user_name)
-        user_layout.addWidget(user_role)
-        self._sidebar_user_section.setLayout(user_layout)
-        layout.addWidget(self._sidebar_user_section)
+        # ── Workspace Section Header ─────────────────────────────────────────
+        sec_header = QLabel(f"{self.user.role.upper()} WORKSPACE")
+        sec_header.setFont(QFont("Arial", 9, QFont.Bold))
+        sec_header.setStyleSheet(f"color: #8b8096; letter-spacing: 0.8px; padding-left: 8px; margin-bottom: 4px; border: none;")
+        layout.addWidget(sec_header)
 
-        # ---------- Navigation buttons ----------
-        nav_buttons = self.create_nav_buttons()
-        for btn in nav_buttons:
-            btn.setProperty("nav_btn", True)
+        if self.user.role == "dispatcher":
+            dept_name = getattr(self.user, "department", "") or "Unassigned"
+            dept_lbl = QLabel(f"{dept_name} Department")
+            dept_lbl.setFont(QFont("Arial", 10, QFont.Bold))
+            dept_lbl.setStyleSheet("""
+                QLabel {
+                    background-color: #3b1652;
+                    color: #d8b4fe;
+                    border: 1px solid #6b21a8;
+                    border-radius: 4px;
+                    padding: 4px 8px;
+                    margin: 0 6px 6px 6px;
+                }
+            """)
+            layout.addWidget(dept_lbl)
+
+        # ── Navigation Buttons ───────────────────────────────────────────────
+        nav_items = self._get_nav_items()
+        for text, view_key in nav_items:
+            btn = QPushButton(text)
+            btn.setFixedHeight(38)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setProperty("view", view_key)
+            btn.clicked.connect(lambda _, vk=view_key: self.navigate_to(vk))
             layout.addWidget(btn)
+            self._nav_buttons[view_key] = btn
 
-        layout.addStretch()
+        layout.addStretch(1)
 
-        # ---------- Dark / Light toggle ----------
-        self._theme_btn = QPushButton("🌙  Dark Mode")
-        self._theme_btn.setProperty("is_theme", True)
-        self._theme_btn.setCursor(Qt.PointingHandCursor)
-        self._theme_btn.clicked.connect(self._on_theme_toggle)
-        layout.addWidget(self._theme_btn)
-
-        # ---------- Profile button ----------
-        profile_btn = QPushButton("🙍 My Profile")
-        profile_btn.setProperty("view", "profile")
-        profile_btn.setProperty("nav_btn", True)
+        # ── Bottom Section: Profile + User Identity + Logout ─────────────────
+        # Profile link
+        profile_btn = QPushButton("Profile")
+        profile_btn.setFixedHeight(36)
         profile_btn.setCursor(Qt.PointingHandCursor)
-        profile_btn.clicked.connect(self.handle_navigation)
+        profile_btn.setProperty("view", "profile")
+        profile_btn.clicked.connect(lambda: self.navigate_to("profile"))
         layout.addWidget(profile_btn)
+        self._nav_buttons["profile"] = profile_btn
 
-        # ---------- Logout button ----------
-        logout_btn = QPushButton("🚪 Logout")
-        logout_btn.setProperty("is_logout", True)
-        logout_btn.setStyleSheet(
-            """
-            QPushButton {
-                background-color: #e74c3c;
-                color: white;
-                border: none;
-                padding: 15px;
-                text-align: center;
-                font-weight: bold;
-                font-size: 14px;
-            }
-            QPushButton:hover { background-color: #c0392b; }
-            """
-        )
+        layout.addSpacing(10)
+
+        # User identity block
+        user_block = QWidget()
+        user_block.setStyleSheet("background: transparent; border: none;")
+        u_lay = QVBoxLayout(user_block)
+        u_lay.setContentsMargins(8, 0, 8, 4)
+        u_lay.setSpacing(2)
+
+        name_lbl = QLabel(self.user.name)
+        name_lbl.setFont(QFont("Arial", 12, QFont.Bold))
+        name_lbl.setStyleSheet("color: #ffffff;")
+        u_lay.addWidget(name_lbl)
+
+        if self.user.role == "dispatcher":
+            dept_name = getattr(self.user, "department", "") or "Unassigned"
+            sub_info = f"{self.user.id} · Dispatcher · {dept_name}"
+        else:
+            sub_info = f"{self.user.id} · {self.user.role.title()}"
+        id_lbl = QLabel(sub_info)
+        id_lbl.setFont(QFont("Arial", 10))
+        id_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        id_lbl.setWordWrap(True)
+        u_lay.addWidget(id_lbl)
+
+        # If responder, show Availability badge under user name (Screenshot 14)
+        if self.user.role == "responder":
+            u_lay.addSpacing(2)
+            self.sidebar_avail_badge = QLabel(self.user.status.title())
+            self.sidebar_avail_badge.setStyleSheet(styles.availability_badge_style(self.user.status))
+            self.sidebar_avail_badge.setFixedWidth(64)
+            self.sidebar_avail_badge.setAlignment(Qt.AlignCenter)
+            u_lay.addWidget(self.sidebar_avail_badge)
+
+        layout.addWidget(user_block)
+        layout.addSpacing(4)
+
+        # Log out button
+        logout_btn = QPushButton("[→  Log out")
+        logout_btn.setFixedHeight(36)
+        logout_btn.setCursor(Qt.PointingHandCursor)
+        logout_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {styles.COLOR_SECONDARY_BTN};
+                color: {styles.COLOR_TEXT_MAIN};
+                border: 1px solid {styles.COLOR_BORDER};
+                border-radius: 6px;
+                font-size: 12px;
+                font-weight: 500;
+                text-align: left;
+                padding-left: 14px;
+            }}
+            QPushButton:hover {{
+                background-color: {styles.COLOR_SECONDARY_HOVER};
+                border-color: #6a6174;
+            }}
+        """)
         logout_btn.clicked.connect(self.handle_logout)
         layout.addWidget(logout_btn)
 
-        sidebar.setLayout(layout)
         return sidebar
 
-    def _on_theme_toggle(self):
-        theme.toggle()
-
-    # ---------------------------------------------------------------
-    def create_nav_buttons(self):
-        buttons = []
-
+    def _get_nav_items(self):
         if self.user.role == "reporter":
-            nav_items = [
-                ("📊 Dashboard", "dashboard"),
-                ("🚨 Report Incident", "new_incident"),
-                ("📋 My History", "history"),
+            return [
+                ("Dashboard", "dashboard"),
+                ("Report New Incident", "new_incident"),
+                ("My Incident History", "history"),
             ]
-
         elif self.user.role == "responder":
-            nav_items = [
-                ("📊 Dashboard", "dashboard"),
-                ("✅ My Assignments", "assignments"),
-                ("🔔 Available Incidents", "available"),
+            return [
+                ("Dashboard", "dashboard"),
+                ("Available Incidents", "available"),
+                ("My Assignments", "assignments"),
             ]
-
+        elif self.user.role == "dispatcher":
+            return [
+                ("Dashboard", "dashboard"),
+                ("Incident Queue", "disp_incidents"),
+                ("Available Responders", "disp_responders"),
+                ("Department History", "disp_history"),
+            ]
         else:  # admin
-            nav_items = [
-                ("📊 Dashboard", "dashboard"),
-                ("🚨 Incidents", "incidents"),
-                ("👥 Users", "users"),
-                ("📈 Analytics", "analytics"),
+            return [
+                ("Dashboard", "dashboard"),
+                ("Incidents Management", "incidents"),
+                ("User Management", "users"),
+                ("Analytics", "analytics"),
             ]
 
-        for text, view in nav_items:
-            btn = QPushButton(text)
-            btn.setProperty("view", view)
-            btn.clicked.connect(self.handle_navigation)
-            btn.setCursor(Qt.PointingHandCursor)
-            buttons.append(btn)
+    def _update_nav_styles(self, active_key: str):
+        active_style = f"""
+            QPushButton {{
+                background-color: #36064d;
+                color: #ffffff;
+                border: none;
+                border-left: 3px solid {styles.COLOR_FOCUS};
+                border-radius: 6px;
+                text-align: left;
+                padding-left: 12px;
+                font-size: 13px;
+                font-weight: 600;
+            }}
+        """
+        inactive_style = f"""
+            QPushButton {{
+                background-color: transparent;
+                color: {styles.COLOR_TEXT_MUTED};
+                border: none;
+                border-left: 3px solid transparent;
+                border-radius: 6px;
+                text-align: left;
+                padding-left: 12px;
+                font-size: 13px;
+                font-weight: 500;
+            }}
+            QPushButton:hover {{
+                background-color: #26212e;
+                color: {styles.COLOR_TEXT_MAIN};
+            }}
+        """
+        for vk, btn in self._nav_buttons.items():
+            if vk == active_key:
+                btn.setStyleSheet(active_style)
+            else:
+                btn.setStyleSheet(inactive_style)
 
-        return buttons
-
-    # ---------------------------------------------------------------
     def setup_dashboard(self):
         if self.user.role == "reporter":
             self.dashboard = ReporterDashboard(self.user, self.db)
-
-            # 👇 Report Incident full-page
             self.reporter_new_incident_view = ReporterNewIncidentPage(self.user, self.db)
-            self.content_area.addWidget(self.reporter_new_incident_view)
-
-            # 👇 My History page
             self.reporter_history_view = ReporterHistoryPage(self.user, self.db)
+
+            self.content_area.addWidget(self.dashboard)
+            self.content_area.addWidget(self.reporter_new_incident_view)
             self.content_area.addWidget(self.reporter_history_view)
 
         elif self.user.role == "responder":
             self.dashboard = ResponderDashboard(self.user, self.db)
-
-            # 👇 My Assignments page
+            self.responder_available_view = ResponderAvailablePage(self.user, self.db)
             self.responder_assignments_view = ResponderAssignmentsPage(self.user, self.db)
+
+            self.content_area.addWidget(self.dashboard)
+            self.content_area.addWidget(self.responder_available_view)
             self.content_area.addWidget(self.responder_assignments_view)
 
-            # 👇 Available Incidents page
-            self.responder_available_view = ResponderAvailablePage(self.user, self.db)
-            self.content_area.addWidget(self.responder_available_view)
+        elif self.user.role == "dispatcher":
+            self.dashboard = DispatcherDashboard(self.user, self.db)
+            self.dispatcher_incidents_view = DispatcherIncidents(self.user, self.db)
+            self.dispatcher_responders_view = DispatcherResponders(self.user, self.db)
+            self.dispatcher_history_view = DispatcherHistory(self.user, self.db)
+
+            self.dashboard.open_case.connect(self.open_case_file)
+            self.dispatcher_incidents_view.open_case.connect(self.open_case_file)
+            self.dispatcher_history_view.open_case.connect(self.open_case_file)
+
+            self.content_area.addWidget(self.dashboard)
+            self.content_area.addWidget(self.dispatcher_incidents_view)
+            self.content_area.addWidget(self.dispatcher_responders_view)
+            self.content_area.addWidget(self.dispatcher_history_view)
 
         else:  # admin
             self.dashboard = AdminDashboard(self.user, self.db)
-
             incidents = self.db.get_all_incidents()
             users = self.db.get_all_users()
+
             self.admin_incidents_view = AdminIncidents(incidents, users, self.db)
-            self.content_area.addWidget(self.admin_incidents_view)
-
-            # FIX: AdminUsers ekhon ekta argument (db) niye call hocche
             self.admin_users_view = AdminUsers(self.db)
-            self.content_area.addWidget(self.admin_users_view)
-
-            # Analytics
             self.admin_analytics_view = AdminAnalytics(self.db)
+
+            self.content_area.addWidget(self.dashboard)
+            self.content_area.addWidget(self.admin_incidents_view)
+            self.content_area.addWidget(self.admin_users_view)
             self.content_area.addWidget(self.admin_analytics_view)
 
-            # User Dossier & Case File — added on demand, placeholders for now
-            # (actual widgets created in open_user_dossier / open_case_file)
-
-        # dashboard + profile same thakbe
-        self.content_area.addWidget(self.dashboard)
+        # Profile view shared across all roles
         self.profile_view = Profile(self.user, self.db)
         self.content_area.addWidget(self.profile_view)
-        self.content_area.setCurrentWidget(self.dashboard)
 
-    # ---------------------------------------------------------------
-    def refresh_data(self):
-        """Refresh admin incident/user data (called from admin views)."""
-        if self.user.role != "admin":
-            return
+        # Connect navigation shortcuts
+        self.navigate_to("dashboard")
 
-        incidents = self.db.get_all_incidents()
-        users = self.db.get_all_users()
+    def navigate_to(self, view_key: str):
+        """Unified navigation controller updating active styling and stack widget."""
+        self._update_nav_styles(view_key)
 
-        current = self.content_area.currentWidget()
-
-        # Rebuild admin incidents view
-        if self.admin_incidents_view is not None:
-            is_current = current is self.admin_incidents_view
-            self.content_area.removeWidget(self.admin_incidents_view)
-            self.admin_incidents_view.deleteLater()
-            self.admin_incidents_view = AdminIncidents(incidents, users, self.db)
-            self.content_area.addWidget(self.admin_incidents_view)
-            if is_current:
-                self.content_area.setCurrentWidget(self.admin_incidents_view)
-
-        # Rebuild admin users view
-        if self.admin_users_view is not None:
-            is_current = current is self.admin_users_view
-            self.content_area.removeWidget(self.admin_users_view)
-            self.admin_users_view.deleteLater()
-            self.admin_users_view = AdminUsers(self.db)
-            self.content_area.addWidget(self.admin_users_view)
-            if is_current:
-                self.content_area.setCurrentWidget(self.admin_users_view)
-
-    def handle_navigation(self):
-        sender = self.sender()
-        view = sender.property("view")
-
-        # Reset all nav buttons to default style
-        hover = theme.STYLES['sidebar_hover']
-        for btn in self.sidebar.findChildren(QPushButton):
-            if btn.property("nav_btn"):
-                btn.setStyleSheet(self._nav_btn_style(hover))
-
-        # Highlight the active button
-        sender.setStyleSheet(
-            """
-            QPushButton {
-                background-color: #3498db;
-                color: white;
-                border: none;
-                padding: 15px 20px;
-                text-align: left;
-                border-radius: 0px;
-                font-size: 14px;
-                font-weight: bold;
-                border-left: 4px solid #2980b9;
-            }
-            """
-        )
-
-        # Handle different views
-        if view == "dashboard":
+        if view_key == "dashboard":
             self.content_area.setCurrentWidget(self.dashboard)
-
-        elif view == "profile":
+        elif view_key == "profile":
             self.content_area.setCurrentWidget(self.profile_view)
+        elif view_key == "incidents" and self.admin_incidents_view:
+            self.content_area.setCurrentWidget(self.admin_incidents_view)
+        elif view_key == "users" and self.admin_users_view:
+            self.content_area.setCurrentWidget(self.admin_users_view)
+        elif view_key == "analytics" and self.admin_analytics_view:
+            self.content_area.setCurrentWidget(self.admin_analytics_view)
+        elif view_key == "new_incident" and self.reporter_new_incident_view:
+            self.content_area.setCurrentWidget(self.reporter_new_incident_view)
+        elif view_key == "history" and self.reporter_history_view:
+            self.content_area.setCurrentWidget(self.reporter_history_view)
+        elif view_key == "available" and self.responder_available_view:
+            self.content_area.setCurrentWidget(self.responder_available_view)
+        elif view_key == "assignments" and self.responder_assignments_view:
+            self.content_area.setCurrentWidget(self.responder_assignments_view)
+        elif view_key == "disp_incidents" and self.dispatcher_incidents_view:
+            self.content_area.setCurrentWidget(self.dispatcher_incidents_view)
+        elif view_key == "disp_responders" and self.dispatcher_responders_view:
+            self.content_area.setCurrentWidget(self.dispatcher_responders_view)
+        elif view_key == "disp_history" and self.dispatcher_history_view:
+            self.content_area.setCurrentWidget(self.dispatcher_history_view)
 
-        # Admin-only pages
-        elif view == "incidents" and self.user.role == "admin":
-            if self.admin_incidents_view is not None:
-                self.content_area.setCurrentWidget(self.admin_incidents_view)
-
-        elif view == "users" and self.user.role == "admin":
-            if self.admin_users_view is not None:
-                self.content_area.setCurrentWidget(self.admin_users_view)
-
-        elif view == "analytics" and self.user.role == "admin":
-            if self.admin_analytics_view is not None:
-                self.content_area.setCurrentWidget(self.admin_analytics_view)
-
-        # Reporter pages
-        elif view == "new_incident" and self.user.role == "reporter":
-            if self.reporter_new_incident_view is not None:
-                self.content_area.setCurrentWidget(self.reporter_new_incident_view)
-
-        elif view == "history" and self.user.role == "reporter":
-            if self.reporter_history_view is not None:
-                self.content_area.setCurrentWidget(self.reporter_history_view)
-
-        # Responder pages
-        elif view == "assignments" and self.user.role == "responder":
-            if self.responder_assignments_view is not None:
-                self.content_area.setCurrentWidget(self.responder_assignments_view)
-
-        elif view == "available" and self.user.role == "responder":
-            if self.responder_available_view is not None:
-                self.content_area.setCurrentWidget(self.responder_available_view)
+    def handle_navigation_by_view(self, view_name: str):
+        self.navigate_to(view_name)
 
     def open_user_dossier(self, user):
-        """Create (or replace) the UserDossier page and show it."""
+        """Open full User Dossier page for the given user."""
         if self.user_dossier_view is not None:
             self.content_area.removeWidget(self.user_dossier_view)
             self.user_dossier_view.deleteLater()
 
-        self.user_dossier_view = UserDossier(user, self.db)
+        self.user_dossier_view = UserDossier(user, self.db, parent=self)
         self.user_dossier_view.open_case.connect(self.open_case_file)
         self.content_area.addWidget(self.user_dossier_view)
         self.content_area.setCurrentWidget(self.user_dossier_view)
 
-    def open_case_file(self, incident_id):
-        """Create (or replace) the CaseFile page and show it."""
+    def open_case_file(self, incident_id: str):
+        """Open Case File view for the given incident."""
         incident = self.db.get_incident_by_id(incident_id)
         if not incident:
             return
@@ -423,32 +398,30 @@ class MainWindow(QMainWindow):
             self.content_area.removeWidget(self.case_file_view)
             self.case_file_view.deleteLater()
 
-        self.case_file_view = CaseFile(incident, self.db)
+        self.case_file_view = CaseFile(incident, self.db, parent=self)
         self.case_file_view.closed.connect(self._on_case_file_closed)
         self.content_area.addWidget(self.case_file_view)
         self.content_area.setCurrentWidget(self.case_file_view)
 
     def _on_case_file_closed(self):
-        """Return to the user dossier if it exists, otherwise to the users list."""
         if self.user_dossier_view is not None:
             self.content_area.setCurrentWidget(self.user_dossier_view)
-        elif self.admin_users_view is not None:
-            self.content_area.setCurrentWidget(self.admin_users_view)
-
-    def handle_navigation_by_view(self, view_name):
-        """Used by sub-pages (e.g. UserDossier back button) to navigate."""
-        if view_name == "users" and self.admin_users_view is not None:
-            self.content_area.setCurrentWidget(self.admin_users_view)
+        elif self.admin_incidents_view is not None:
+            self.content_area.setCurrentWidget(self.admin_incidents_view)
+        else:
+            self.navigate_to("dashboard")
 
     def handle_logout(self):
-        reply = QMessageBox.question(
-            self,
-            "Confirm Logout",
-            "Are you sure you want to logout?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+        dlg = ConfirmationDialog(
+            title="Logout confirmation",
+            heading="Log out of ERS?",
+            body="You will leave the current workspace and return to the login screen.",
+            confirm_label="Log out",
+            cancel_label="Cancel",
+            subtext=f"Signed in as {self.user.name} · {self.user.id}",
+            confirm_primary=True,
+            parent=self
         )
-
-        if reply == QMessageBox.Yes:
+        if dlg.exec_() == ConfirmationDialog.Accepted:
             self.logout_signal.emit()
             self.close()
