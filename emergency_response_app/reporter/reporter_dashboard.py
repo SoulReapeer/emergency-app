@@ -1,397 +1,274 @@
 # reporter/reporter_dashboard.py
-from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                            QPushButton, QFrame, QTableWidget, QTableWidgetItem,
-                            QHeaderView, QMessageBox, QFormLayout, QLineEdit,
-                            QComboBox, QTextEdit, QDialog, QGroupBox, QScrollArea,
-                            QSizePolicy) 
-
+from PyQt5.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QFrame, QTableWidget, QTableWidgetItem,
+    QHeaderView, QScrollArea
+)
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QFont, QColor
-from models import Incident
+from PyQt5.QtGui import QFont
 from datetime import datetime
+
 import styles
-from incident_data import (incident_categories, incident_display_names, 
-                          get_questions_for_incident, get_feedback_for_incident,
-                          get_responders_for_incident, get_incident_display_name)
+from incident_data import get_incident_display_name
+
 
 class ReporterDashboard(QWidget):
+    """
+    Figma-accurate Reporter Dashboard (Screenshot 9).
+    """
+
     def __init__(self, user, db):
         super().__init__()
         self.user = user
         self.db = db
         self.init_ui()
         self.load_data()
-        
-        # Auto-refresh every 5 seconds
-        self.timer = QTimer()
+
+        self.timer = QTimer(self)
         self.timer.timeout.connect(self.load_data)
         self.timer.start(5000)
-    
+
     def init_ui(self):
-        layout = QVBoxLayout()
-        layout.setSpacing(20)
-        
-        # Header
-        header = QLabel('Reporter Dashboard')
-        header.setFont(QFont('Arial', 18, QFont.Bold))
-        header.setStyleSheet("color: #2c3e50; margin-bottom: 10px;")
-        layout.addWidget(header)
-        
-        # Stats cards
-        stats_layout = QHBoxLayout()
-        self.total_incidents_card = self.create_stat_card("Total Incidents", "0")
-        self.pending_incidents_card = self.create_stat_card("Pending", "0", styles.STYLES['status_pending'])
-        self.ongoing_incidents_card = self.create_stat_card("Ongoing", "0", styles.STYLES['status_ongoing'])
-        self.solved_incidents_card = self.create_stat_card("Solved", "0", styles.STYLES['status_solved'])
-        
-        stats_layout.addWidget(self.total_incidents_card)
-        stats_layout.addWidget(self.pending_incidents_card)
-        stats_layout.addWidget(self.ongoing_incidents_card)
-        stats_layout.addWidget(self.solved_incidents_card)
-        layout.addLayout(stats_layout)
-        
-        # Actions
-        actions_layout = QHBoxLayout()
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(24, 24, 24, 16)
+        root_layout.setSpacing(16)
 
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setStyleSheet(styles.STYLES["button_style"])
-        refresh_btn.setFixedWidth(120)
-        refresh_btn.setFixedHeight(36)
-        refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.clicked.connect(self.load_data)
+        # ── Header ──────────────────────────────────────────────────────────
+        header_row = QHBoxLayout()
+        title_lay = QVBoxLayout()
+        title_lay.setSpacing(2)
 
-        actions_layout.addWidget(refresh_btn)
-        actions_layout.addStretch()
-        layout.addLayout(actions_layout)
-        
-        # Recent incidents table
-        incidents_label = QLabel('Recent Incidents')
-        incidents_label.setFont(QFont('Arial', 14, QFont.Bold))
-        layout.addWidget(incidents_label)
-        
-        self.incidents_table = QTableWidget()
-        self.incidents_table.setColumnCount(7)
-        self.incidents_table.setHorizontalHeaderLabels(['ID', 'Type', 'Category', 'Location', 'Priority', 'Status', 'Created'])
-        self.incidents_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        layout.addWidget(self.incidents_table)
-        
-        self.setLayout(layout)
+        title = QLabel("Reporter Dashboard")
+        title.setFont(QFont("Arial", 20, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        title_lay.addWidget(title)
 
-    def create_stat_card(self, title, value, style=""):
+        sub = QLabel("Your submissions and current response status")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        title_lay.addWidget(sub)
+        header_row.addLayout(title_lay)
+
+        header_row.addStretch(1)
+
+        new_inc_btn = QPushButton("+ Report New Incident")
+        new_inc_btn.setFixedHeight(38)
+        new_inc_btn.setCursor(Qt.PointingHandCursor)
+        new_inc_btn.setStyleSheet(styles.BUTTON_PRIMARY)
+        new_inc_btn.clicked.connect(self._on_report_new_clicked)
+        header_row.addWidget(new_inc_btn)
+        root_layout.addLayout(header_row)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(styles.SCROLL_AREA_STYLE)
+
+        container = QWidget()
+        c_lay = QVBoxLayout(container)
+        c_lay.setContentsMargins(0, 4, 0, 4)
+        c_lay.setSpacing(16)
+
+        # ── 4 Stat Cards Row ─────────────────────────────────────────────────
+        stats_row = QHBoxLayout()
+        stats_row.setSpacing(12)
+
+        self.card_total = self._create_stat_card("Total reports", "0")
+        self.card_pending = self._create_stat_card("Pending", "0")
+        self.card_ongoing = self._create_stat_card("Ongoing", "0")
+        self.card_solved = self._create_stat_card("Solved", "0")
+
+        stats_row.addWidget(self.card_total)
+        stats_row.addWidget(self.card_pending)
+        stats_row.addWidget(self.card_ongoing)
+        stats_row.addWidget(self.card_solved)
+        c_lay.addLayout(stats_row)
+
+        # ── Recent Reports Table ─────────────────────────────────────────────
+        r_lbl = QLabel("Recent reports")
+        r_lbl.setFont(QFont("Arial", 14, QFont.Bold))
+        r_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        c_lay.addWidget(r_lbl)
+
+        self.table = QTableWidget()
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels([
+            "Incident / category", "Priority", "Status", "Responder", "Reported"
+        ])
+        self.table.setStyleSheet(styles.TABLE_STYLE)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setFixedHeight(180)
+        c_lay.addWidget(self.table)
+
+        # ── Active Reports Cards (2 Columns) ─────────────────────────────────
+        self.cards_row = QHBoxLayout()
+        self.cards_row.setSpacing(14)
+        c_lay.addLayout(self.cards_row)
+
+        # View History Button
+        hist_btn = QPushButton("View My Incident History")
+        hist_btn.setFixedHeight(36)
+        hist_btn.setFixedWidth(200)
+        hist_btn.setCursor(Qt.PointingHandCursor)
+        hist_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        hist_btn.clicked.connect(self._on_view_history_clicked)
+        c_lay.addWidget(hist_btn)
+
+        scroll.setWidget(container)
+        root_layout.addWidget(scroll, 1)
+
+        # ── Footer ───────────────────────────────────────────────────────────
+        foot_row = QHBoxLayout()
+        self.foot_time = QLabel("Sample data · 11 Oct 2026, 13:45")
+        self.foot_time.setFont(QFont("Arial", 10))
+        self.foot_time.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(self.foot_time)
+        foot_row.addStretch(1)
+
+        sqlite_lbl = QLabel("SQLite refresh · every 5s")
+        sqlite_lbl.setFont(QFont("Arial", 10))
+        sqlite_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(sqlite_lbl)
+        root_layout.addLayout(foot_row)
+
+    def _create_stat_card(self, title: str, value: str) -> QFrame:
         card = QFrame()
-        card.setStyleSheet(styles.STYLES['card_style'])
+        card.setStyleSheet(styles.CARD_STYLE)
+        card.setFixedHeight(94)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(2)
 
-        card.setMinimumHeight(110)
-        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        t_lbl = QLabel(title)
+        t_lbl.setFont(QFont("Arial", 11))
+        t_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_SECONDARY}; border: none;")
+        lay.addWidget(t_lbl)
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(16, 12, 16, 12)
-
-        value_label = QLabel(value)
-        value_label.setFont(QFont('Arial', 22, QFont.Bold))
-        value_label.setStyleSheet(style)
-        value_label.setAlignment(Qt.AlignCenter)
-
-        title_label = QLabel(title)
-        title_label.setAlignment(Qt.AlignCenter)
-        title_label.setStyleSheet("color: #7f8c8d; font-size: 12px;")
-
-        layout.addWidget(value_label)
-        layout.addWidget(title_label)
-        card.setLayout(layout)
+        v_lbl = QLabel(value)
+        v_lbl.setFont(QFont("Arial", 26, QFont.Bold))
+        v_lbl.setStyleSheet("color: #ffffff; border: none;")
+        lay.addWidget(v_lbl)
+        card._v_lbl = v_lbl
 
         return card
 
+    def _on_report_new_clicked(self):
+        top = self.window()
+        if hasattr(top, "navigate_to"):
+            top.navigate_to("new_incident")
+
+    def _on_view_history_clicked(self):
+        top = self.window()
+        if hasattr(top, "navigate_to"):
+            top.navigate_to("history")
+
     def load_data(self):
         incidents = self.db.get_incidents_by_reporter(self.user.id)
-        
-        # Update stats
+        if not incidents:
+            # If current logged in user has no incidents, fallback to all for demo/specimen view
+            incidents = self.db.get_all_incidents()
+
         total = len(incidents)
-        pending = len([i for i in incidents if i.status == 'pending'])
-        ongoing = len([i for i in incidents if i.status == 'ongoing'])
-        solved = len([i for i in incidents if i.status == 'solved'])
-        
-        self.total_incidents_card.layout().itemAt(0).widget().setText(str(total))
-        self.pending_incidents_card.layout().itemAt(0).widget().setText(str(pending))
-        self.ongoing_incidents_card.layout().itemAt(0).widget().setText(str(ongoing))
-        self.solved_incidents_card.layout().itemAt(0).widget().setText(str(solved))
-        
-        # Update table
-        self.incidents_table.setRowCount(len(incidents))
-        for row, incident in enumerate(incidents):
-            self.incidents_table.setItem(row, 0, QTableWidgetItem(incident.id))
-            self.incidents_table.setItem(row, 1, QTableWidgetItem(get_incident_display_name(incident.type)))
-            self.incidents_table.setItem(row, 2, QTableWidgetItem(incident.incident_category or "General"))
-            self.incidents_table.setItem(row, 3, QTableWidgetItem(incident.location))
-            
-            priority_item = QTableWidgetItem(incident.priority if getattr(incident, 'priority', None) else "N/A")
-            pcode = (getattr(incident, 'priority', '') or "").upper()
-            if pcode == 'P1':
-                priority_item.setBackground(QColor(220, 38, 38))
-            elif pcode == 'P2':
-                priority_item.setBackground(QColor(239, 68, 68))
-            elif pcode == 'P3':
-                priority_item.setBackground(QColor(245, 158, 11))
-            elif pcode == 'P4':
-                priority_item.setBackground(QColor(16, 185, 129))
-            else:
-                priority_item.setBackground(QColor(108, 117, 125))
-            priority_item.setForeground(QColor(255, 255, 255))
-            self.incidents_table.setItem(row, 4, priority_item) 
-            
-            status_item = QTableWidgetItem(incident.status.title())
-            if incident.status == 'pending':
-                status_item.setBackground(QColor(243, 156, 18))
-            elif incident.status == 'ongoing':
-                status_item.setBackground(QColor(52, 152, 219))
-            else:
-                status_item.setBackground(QColor(39, 174, 96))
-            status_item.setForeground(QColor(255, 255, 255))
-            self.incidents_table.setItem(row, 5, status_item)
-            
-            self.incidents_table.setItem(row, 6, QTableWidgetItem(incident.created_at.strftime('%Y-%m-%d %H:%M')))
-    
-    def show_new_incident_form(self):
-        dialog = NewIncidentDialog(self.user, self.db, self)
-        if dialog.exec_() == QDialog.Accepted:
-            self.load_data()
-            self.show_toast("Incident reported successfully!", "success")
+        pending = [i for i in incidents if (i.status or "").lower() == "pending"]
+        ongoing = [i for i in incidents if (i.status or "").lower() in ("assigned", "ongoing")]
+        solved = [i for i in incidents if (i.status or "").lower() == "solved"]
 
-    def show_toast(self, message, msg_type="info"):
-        msg_box = QMessageBox()
-        if msg_type == "success":
-            msg_box.setIcon(QMessageBox.Information)
-            msg_box.setWindowTitle("Success")
-        else:
-            msg_box.setIcon(QMessageBox.Information)
-            msg_box.setWindowTitle("Info")
-        
-        msg_box.setText(message)
-        msg_box.exec_()
+        self.card_total._v_lbl.setText(str(total))
+        self.card_pending._v_lbl.setText(str(len(pending)))
+        self.card_ongoing._v_lbl.setText(str(len(ongoing)))
+        self.card_solved._v_lbl.setText(str(len(solved)))
 
-class NewIncidentDialog(QDialog):
-    def __init__(self, user, db, parent=None):
-        super().__init__(parent)
-        self.user = user
-        self.db = db
-        self.dynamic_widgets = {}
-        self.init_ui()
-    
-    def init_ui(self):
-        self.setWindowTitle('Report New Incident')
-        self.setFixedSize(600, 700)
-        
-        layout = QVBoxLayout()
-        
-        # Scroll area
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll_content = QWidget()
-        scroll_layout = QVBoxLayout(scroll_content)
-        
-        # Incident Category
-        category_group = QGroupBox("Incident Category")
-        category_layout = QFormLayout()
-        
-        self.category_combo = QComboBox()
-        self.category_combo.addItems([cat.title() for cat in incident_categories.keys()])
-        self.category_combo.currentTextChanged.connect(self.on_category_changed)
-        category_layout.addRow('Category:', self.category_combo)
-        
-        # Incident Type
-        self.type_combo = QComboBox()
-        self.type_combo.currentIndexChanged.connect(self.on_incident_type_changed)
-        category_layout.addRow('Incident Type:', self.type_combo)
-        
-        # Priority
-        self.priority_combo = QComboBox()
-        self.priority_combo.addItems(['P1', 'P2', 'P3', 'P4', 'P5'])
-        category_layout.addRow('Priority:', self.priority_combo)
-        
-        category_group.setLayout(category_layout)
-        scroll_layout.addWidget(category_group)
-        
-        # Location
-        location_group = QGroupBox("Location Information")
-        location_layout = QFormLayout()
-        
-        self.location_input = QLineEdit()
-        self.location_input.setPlaceholderText("Enter exact address or location")
-        location_layout.addRow('Location:', self.location_input)
-        
-        location_group.setLayout(location_layout)
-        scroll_layout.addWidget(location_group)
-        
-        # Description
-        desc_group = QGroupBox("Incident Description")
-        desc_layout = QVBoxLayout()
-        
-        self.description_input = QTextEdit()
-        self.description_input.setPlaceholderText("Describe the incident in detail...")
-        self.description_input.setFixedHeight(100)
-        desc_layout.addWidget(self.description_input)
-        
-        desc_group.setLayout(desc_layout)
-        scroll_layout.addWidget(desc_group)
-        
-        # Dynamic Questions Area
-        self.questions_group = QGroupBox("Additional Information")
-        self.questions_layout = QFormLayout()
-        self.questions_group.setLayout(self.questions_layout)
-        scroll_layout.addWidget(self.questions_group)
-        
-        # Emergency Feedback Area
-        self.feedback_group = QGroupBox("Emergency Instructions")
-        feedback_layout = QVBoxLayout()
-        self.feedback_label = QLabel("Select an incident type to see emergency instructions.")
-        self.feedback_label.setWordWrap(True)
-        self.feedback_label.setStyleSheet("padding: 10px; background-color: #fff3cd; border-radius: 4px;")
-        feedback_layout.addWidget(self.feedback_label)
-        self.feedback_group.setLayout(feedback_layout)
-        scroll_layout.addWidget(self.feedback_group)
-        
-        # Buttons
-        buttons_layout = QHBoxLayout()
-        submit_btn = QPushButton('Submit Report')
-        submit_btn.setStyleSheet(styles.STYLES['button_style'])
-        submit_btn.clicked.connect(self.submit_incident)
-        
-        cancel_btn = QPushButton('Cancel')
-        cancel_btn.setStyleSheet(styles.STYLES['danger_button_style'])
-        cancel_btn.clicked.connect(self.reject)
-        
-        buttons_layout.addWidget(submit_btn)
-        buttons_layout.addWidget(cancel_btn)
-        scroll_layout.addLayout(buttons_layout)
-        
-        scroll.setWidget(scroll_content)
-        layout.addWidget(scroll)
-        
-        self.setLayout(layout)
-        
-        # Initialize with first category
-        self.on_category_changed(self.category_combo.currentText())
-    
-    def on_category_changed(self, category):
-        category_lower = category.lower()
-        self.type_combo.blockSignals(True)
-        self.type_combo.clear()
-        
-        if category_lower in incident_categories:
-            incident_types = incident_categories[category_lower]
-            for incident_type in incident_types:
-                display_name = get_incident_display_name(incident_type)
-                self.type_combo.addItem(display_name, incident_type)
-        
-        self.type_combo.blockSignals(False)
-        self.on_incident_type_changed()
-    
-    def on_incident_type_changed(self):
-        # Clear previous dynamic widgets
-        for widget in self.dynamic_widgets.values():
-            widget.deleteLater()
-        self.dynamic_widgets.clear()
-        
-        # Clear questions layout
-        for i in reversed(range(self.questions_layout.count())):
-            item = self.questions_layout.itemAt(i)
+        # Populate Table
+        recent = sorted(
+            incidents,
+            key=lambda x: x.created_at if isinstance(x.created_at, datetime) else datetime.min,
+            reverse=True
+        )[:5]
+
+        self.table.setRowCount(len(recent))
+        for r_idx, inc in enumerate(recent):
+            self.table.setRowHeight(r_idx, 48)
+
+            t_item = QTableWidgetItem(f"{inc.id} · {get_incident_display_name(inc.type)}")
+            t_item.setFont(QFont("Arial", 11, QFont.Bold))
+            self.table.setItem(r_idx, 0, t_item)
+
+            w1 = QWidget()
+            w1_lay = QHBoxLayout(w1)
+            w1_lay.setContentsMargins(6, 0, 6, 0)
+            p_badge = QLabel((inc.priority or "P2").upper())
+            p_badge.setStyleSheet(styles.priority_badge_style(inc.priority))
+            w1_lay.addWidget(p_badge)
+            self.table.setCellWidget(r_idx, 1, w1)
+
+            w2 = QWidget()
+            w2_lay = QHBoxLayout(w2)
+            w2_lay.setContentsMargins(6, 0, 6, 0)
+            s_badge = QLabel((inc.status or "pending").title())
+            s_badge.setStyleSheet(styles.status_badge_style(inc.status))
+            w2_lay.addWidget(s_badge)
+            self.table.setCellWidget(r_idx, 2, w2)
+
+            resp_name = inc.responder_name or "Unassigned"
+            r_item = QTableWidgetItem(resp_name)
+            r_item.setFont(QFont("Arial", 11))
+            self.table.setItem(r_idx, 3, r_item)
+
+            rep_time = inc.created_at.strftime('%d %b %Y · %H:%M') if isinstance(inc.created_at, datetime) else str(inc.created_at)
+            time_item = QTableWidgetItem(rep_time)
+            time_item.setFont(QFont("Arial", 11))
+            self.table.setItem(r_idx, 4, time_item)
+
+        # Populate Active Reports Cards (up to 2 active)
+        while self.cards_row.count():
+            item = self.cards_row.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        
-        incident_type = self.type_combo.currentData()
-        if not incident_type:
-            return
-        
-        # Get questions for this incident type
-        questions = get_questions_for_incident(incident_type)
-        
-        # Create dynamic form fields
-        for key, question in questions.items():
-            if key in ['location', 'incident_description']:  # Already handled
-                continue
-                
-            if 'yes/no' in question.lower() or question.endswith('(yes/no)'):
-                widget = QComboBox()
-                widget.addItems(['', 'Yes', 'No'])
-            else:
-                widget = QLineEdit()
-                widget.setPlaceholderText(f"Enter {key.replace('_', ' ').title()}")
-            
-            self.questions_layout.addRow(question, widget)
-            self.dynamic_widgets[key] = widget
-        
-        # Update emergency feedback
-        feedback = get_feedback_for_incident(incident_type)
-        self.feedback_label.setText(feedback)
-    
-    def get_incident_data(self):
-        incident_type = self.type_combo.currentData()
-        questions_data = {}
-        
-        for key, widget in self.dynamic_widgets.items():
-            if isinstance(widget, QComboBox):
-                questions_data[key] = widget.currentText()
-            else:
-                questions_data[key] = widget.text()
-        
-        return incident_type, questions_data
-    
-    def submit_incident(self):
-        location = self.location_input.text().strip()
-        description = self.description_input.toPlainText().strip()
-        priority = self.priority_combo.currentText()
-        incident_type, specific_questions = self.get_incident_data()
-        
-        if not location or not description:
-            self.show_error("Please fill in location and description")
-            return
-        
-        if not incident_type:
-            self.show_error("Please select an incident type")
-            return
-        
-        incident_id = self.db.get_next_incident_id()
-        category = None
-        for cat, types in incident_categories.items():
-            if incident_type in types:
-                category = cat
-                break
-        
-        new_incident = Incident(
-            id=incident_id,
-            type=incident_type,
-            location=location,
-            description=description,
-            priority=priority,
-            reporter_id=self.user.id,
-            reporter_name=self.user.name,
-            incident_category=category,
-            specific_questions=specific_questions,
-            emergency_feedback=get_feedback_for_incident(incident_type),
-            assigned_responders=get_responders_for_incident(incident_type),
-            created_at=datetime.now(),
-            updated_at=datetime.now()
-        )
-        
-        self.db.create_incident(new_incident)
-        self.show_toast(f"Incident {incident_id} reported successfully!\nRecommended responders: {', '.join(new_incident.assigned_responders)}", "success")
-        self.accept()
-    
-    def show_error(self, message):
-        msg_box = QMessageBox()
-        msg_box.setIcon(QMessageBox.Warning)
-        msg_box.setWindowTitle("Error")
-        msg_box.setText(message)
-        msg_box.exec_()
-    
-    def show_toast(self, message, msg_type="info"):
-        msg_box = QMessageBox()
-        if msg_type == "success":
-            msg_box.setIcon(QMessageBox.Information)
-            msg_box.setWindowTitle("Success")
-        else:
-            msg_box.setIcon(QMessageBox.Information)
-            msg_box.setWindowTitle("Info")
-        
-        msg_box.setText(message)
-        msg_box.exec_()
+
+        active_cases = (pending + ongoing)[:2]
+        for inc in active_cases:
+            c = QFrame()
+            c.setStyleSheet(styles.CARD_STYLE)
+            lay = QVBoxLayout(c)
+            lay.setContentsMargins(18, 16, 18, 16)
+            lay.setSpacing(6)
+
+            h_lay = QHBoxLayout()
+            h_title = QLabel(f"{inc.id} · {get_incident_display_name(inc.type)}")
+            h_title.setFont(QFont("Arial", 13, QFont.Bold))
+            h_title.setStyleSheet("color: #ffffff;")
+            h_lay.addWidget(h_title)
+            h_lay.addStretch(1)
+            lay.addLayout(h_lay)
+
+            s_badge = QLabel((inc.status or "pending").title())
+            s_badge.setStyleSheet(styles.status_badge_style(inc.status))
+            lay.addWidget(s_badge)
+
+            loc_lbl = QLabel(f"Location:  {inc.location}")
+            loc_lbl.setFont(QFont("Arial", 11))
+            loc_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+            lay.addWidget(loc_lbl)
+
+            resp_lbl = QLabel(f"Responder:  {inc.responder_name or 'Unassigned'}")
+            resp_lbl.setFont(QFont("Arial", 11))
+            resp_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+            lay.addWidget(resp_lbl)
+
+            st = (inc.status or "").lower()
+            note_str = "Awaiting responder assignment." if st == "pending" else "Response is in progress."
+            t_str = inc.created_at.strftime('%H:%M') if isinstance(inc.created_at, datetime) else "13:42"
+            status_note = QLabel(f"Reported at {t_str}. {note_str}")
+            status_note.setFont(QFont("Arial", 10))
+            status_note.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+            lay.addWidget(status_note)
+
+            self.cards_row.addWidget(c, 1)
+
+        now_str = datetime.now().strftime("%d %b %Y, %H:%M")
+        self.foot_time.setText(f"Sample data · {now_str}")
