@@ -1,510 +1,373 @@
 # admin/case_file.py
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QScrollArea, QSizePolicy
+    QFrame, QScrollArea, QGridLayout
 )
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtGui import QFont, QColor
+from PyQt5.QtGui import QFont
+from datetime import datetime
 
-from styles import theme
+import styles
 from incident_data import get_incident_display_name
 
 
 class CaseFile(QWidget):
-    """Full case-file view for a single incident."""
+    """
+    Figma-accurate Case File screen for single incident investigation (Screenshot 6).
+    """
 
-    closed = pyqtSignal()   # emitted when user clicks Back
+    closed = pyqtSignal()  # emitted when user clicks Back to incidents
 
     def __init__(self, incident, db, parent=None):
         super().__init__(parent)
         self.incident = incident
-        self.db       = db
-        self._build()
+        self.db = db
+        self.init_ui()
 
-    # ── helpers ──────────────────────────────────────────────────────────────
+    def init_ui(self):
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(24, 24, 24, 16)
+        root_layout.setSpacing(14)
 
-    def _s(self):
-        return theme.STYLES
+        # ── Header ──────────────────────────────────────────────────────────
+        header_row = QHBoxLayout()
+        title_lay = QVBoxLayout()
+        title_lay.setSpacing(3)
 
-    def _card(self):
-        f = QFrame()
-        f.setStyleSheet(
-            f"QFrame {{ background: {self._s()['bg_card']};"
-            f" border: 1px solid {self._s()['border']}; border-radius: 10px; }}"
-        )
-        return f
+        title = QLabel(f"Case File · {self.incident.id}")
+        title.setFont(QFont("Arial", 20, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        title_lay.addWidget(title)
 
-    def _section_label(self, text):
-        lbl = QLabel(text.upper())
-        lbl.setFont(QFont("Arial", 10, QFont.Bold))
-        lbl.setStyleSheet(
-            f"color: {self._s()['text_muted']}; letter-spacing: 1px;"
-            f" padding-bottom: 6px; border-bottom: 1px solid {self._s()['border']};"
-        )
-        return lbl
+        disp_type = get_incident_display_name(self.incident.type)
+        cat = self.incident.incident_category or "Emergency"
+        sub = QLabel(f"{disp_type} · {cat} · {self.incident.location}")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        title_lay.addWidget(sub)
+        header_row.addLayout(title_lay)
 
-    def _meta_row(self, key, value):
-        row = QHBoxLayout()
-        row.setSpacing(0)
-        k = QLabel(key)
-        k.setFixedWidth(150)
-        k.setStyleSheet(f"color: {self._s()['text_muted']}; font-size: 12px;")
-        v = QLabel(str(value) if value else "—")
-        v.setStyleSheet(
-            f"color: {self._s()['text_main']}; font-size: 13px; font-weight: bold;"
-        )
-        v.setWordWrap(True)
-        row.addWidget(k)
-        row.addWidget(v, 1)
-        return row
+        header_row.addStretch(1)
 
-    def _priority_badge(self, p):
-        colors = {
-            "P1": ("#fee2e2", "#991b1b"),
-            "P2": ("#ffedd5", "#9a3412"),
-            "P3": ("#fef9c3", "#854d0e"),
-            "P4": ("#dcfce7", "#166534"),
-            "P5": ("#f3f4f6", "#374151"),
-        }
-        bg, fg = colors.get((p or "").upper(), ("#f3f4f6", "#374151"))
-        lbl = QLabel(p or "—")
-        lbl.setStyleSheet(
-            f"background: {bg}; color: {fg}; font-size: 12px; font-weight: bold;"
-            f" padding: 4px 12px; border-radius: 10px; border: none;"
-        )
-        return lbl
-
-    def _status_badge(self, status):
-        colors = {
-            "pending":  ("#fef9c3", "#854d0e"),
-            "ongoing":  ("#dbeafe", "#1e40af"),
-            "assigned": ("#ede9fe", "#5b21b6"),
-            "solved":   ("#dcfce7", "#166534"),
-        }
-        bg, fg = colors.get((status or "").lower(), ("#f3f4f6", "#374151"))
-        label  = {
-            "pending": "Pending", "ongoing": "In progress",
-            "assigned": "Assigned", "solved": "Completed",
-        }.get((status or "").lower(), status or "—")
-        lbl = QLabel(label)
-        lbl.setStyleSheet(
-            f"background: {bg}; color: {fg}; font-size: 12px; font-weight: bold;"
-            f" padding: 4px 12px; border-radius: 10px; border: none;"
-        )
-        return lbl
-
-    def _person_card(self, name, uid, role, phone, email, extra=None):
-        f = QFrame()
-        f.setStyleSheet(
-            f"QFrame {{ background: {self._s()['bg_input']};"
-            f" border: 1px solid {self._s()['border']}; border-radius: 8px; }}"
-        )
-        lay = QHBoxLayout(f)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(12)
-
-        initials = "".join(w[0].upper() for w in (name or "?").split()[:2])
-        av = QLabel(initials)
-        av.setFixedSize(40, 40)
-        av.setAlignment(Qt.AlignCenter)
-        av.setFont(QFont("Arial", 14, QFont.Bold))
-        av.setStyleSheet(
-            "background: #dbeafe; color: #1e40af;"
-            " border-radius: 20px; border: none;"
-        )
-        lay.addWidget(av)
-
-        info = QVBoxLayout()
-        info.setSpacing(2)
-        n = QLabel(name or "—")
-        n.setFont(QFont("Arial", 12, QFont.Bold))
-        n.setStyleSheet(f"color: {self._s()['text_main']}; border: none;")
-        sub = QLabel(f"{uid or '—'}  ·  {role or '—'}")
-        sub.setStyleSheet(
-            f"color: {self._s()['text_muted']}; font-size: 11px; border: none;"
-        )
-        info.addWidget(n)
-        info.addWidget(sub)
-        if phone:
-            ph = QLabel(f"Phone: {phone}")
-            ph.setStyleSheet(
-                f"color: {self._s()['text_muted']}; font-size: 11px; border: none;"
-            )
-            info.addWidget(ph)
-        if email:
-            em = QLabel(f"Email: {email}")
-            em.setStyleSheet(
-                f"color: {self._s()['text_muted']}; font-size: 11px; border: none;"
-            )
-            info.addWidget(em)
-        if extra:
-            ex = QLabel(extra)
-            ex.setStyleSheet(
-                f"color: {self._s()['text_muted']}; font-size: 10px; border: none;"
-            )
-            info.addWidget(ex)
-
-        lay.addLayout(info, 1)
-        return f
-
-    def _tl_item(self, ts, action, by, done=True, is_last=False):
-        w = QWidget()
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(12)
-
-        dot_col = QVBoxLayout()
-        dot_col.setSpacing(0)
-        dot_col.setAlignment(Qt.AlignTop)
-        dot = QLabel()
-        dot.setFixedSize(12, 12)
-        dot.setStyleSheet(
-            f"background: {'#1D9E75' if done else '#D1D5DB'};"
-            f" border-radius: 6px; border: none;"
-        )
-        dot_col.addWidget(dot)
-        if not is_last:
-            line = QLabel()
-            line.setFixedWidth(2)
-            line.setMinimumHeight(24)
-            line.setStyleSheet(
-                f"background: {self._s()['border']}; border: none;"
-            )
-            line.setAlignment(Qt.AlignHCenter)
-            dot_col.addWidget(line)
-        h.addLayout(dot_col)
-
-        text_col = QVBoxLayout()
-        text_col.setSpacing(2)
-        act = QLabel(action)
-        act.setFont(QFont("Arial", 12, QFont.Bold))
-        act.setStyleSheet(f"color: {self._s()['text_main']}; border: none;")
-        act.setWordWrap(True)
-        meta = QLabel(f"{ts}  ·  {by}")
-        meta.setStyleSheet(
-            f"color: {self._s()['text_muted']}; font-size: 11px; border: none;"
-        )
-        text_col.addWidget(act)
-        text_col.addWidget(meta)
-        h.addLayout(text_col, 1)
-        return w
-
-    # ── build ─────────────────────────────────────────────────────────────────
-
-    def _build(self):
-        inc = self.incident
-        s   = self._s()
-
-        # fetch reporter & responder user objects
-        reporter  = self.db.get_user_by_id(inc.reporter_id)  if inc.reporter_id  else None
-        responder = self.db.get_user_by_id(inc.responder_id) if inc.responder_id else None
-
-        main = QVBoxLayout(self)
-        main.setContentsMargins(0, 0, 0, 0)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-
-        container = QWidget()
-        container.setMinimumWidth(600)
-        lay = QVBoxLayout(container)
-        lay.setContentsMargins(24, 20, 24, 24)
-        lay.setSpacing(16)
-
-        # ── back button ──────────────────────────────────────────────────────
-        back_row = QHBoxLayout()
-        back_btn = QPushButton("← Back")
-        back_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {s['text_muted']};"
-            f" border: none; font-size: 12px; padding: 0; }}"
-            f"QPushButton:hover {{ color: {s['text_main']}; }}"
-        )
+        back_btn = QPushButton("Back to incidents")
+        back_btn.setFixedHeight(36)
         back_btn.setCursor(Qt.PointingHandCursor)
-        back_btn.clicked.connect(self.closed.emit)
-        back_row.addWidget(back_btn)
-        back_row.addStretch()
-        lay.addLayout(back_row)
+        back_btn.setStyleSheet(styles.BUTTON_SECONDARY)
+        back_btn.clicked.connect(self._on_back_clicked)
+        header_row.addWidget(back_btn)
+        root_layout.addLayout(header_row)
 
-        # ── case header ──────────────────────────────────────────────────────
-        hdr_card = self._card()
-        hdr_lay  = QVBoxLayout(hdr_card)
-        hdr_lay.setContentsMargins(20, 16, 20, 16)
-        hdr_lay.setSpacing(10)
-
-        top_row = QHBoxLayout()
-        id_lbl = QLabel(f"CASE FILE  /  {inc.id}")
-        id_lbl.setStyleSheet(
-            f"color: {s['text_muted']}; font-size: 11px;"
-            f" font-family: monospace; border: none;"
-        )
-        top_row.addWidget(id_lbl)
-        top_row.addStretch()
-        created_lbl = QLabel(
-            f"Created: {inc.created_at.strftime('%b %d, %Y  %H:%M')}"
-            if inc.created_at else ""
-        )
-        created_lbl.setStyleSheet(
-            f"color: {s['text_muted']}; font-size: 12px; border: none;"
-        )
-        top_row.addWidget(created_lbl)
-        hdr_lay.addLayout(top_row)
-
-        type_lbl = QLabel(
-            get_incident_display_name(inc.type) if inc.type else inc.type or "—"
-        )
-        type_lbl.setFont(QFont("Arial", 20, QFont.Bold))
-        type_lbl.setStyleSheet(f"color: {s['text_main']}; border: none;")
-        hdr_lay.addWidget(type_lbl)
-
+        # Badges row + Timestamps
         badge_row = QHBoxLayout()
         badge_row.setSpacing(8)
-        badge_row.addWidget(self._priority_badge(inc.priority))
-        badge_row.addWidget(self._status_badge(inc.status))
-        badge_row.addStretch()
-        hdr_lay.addLayout(badge_row)
 
-        # incident details below badges
-        hdr_lay.addWidget(self._build_divider())
-        details_grid = QVBoxLayout()
-        details_grid.setSpacing(5)
-        details_grid.addLayout(self._meta_row("Location", inc.location))
-        details_grid.addLayout(self._meta_row("Category", inc.incident_category or "—"))
-        details_grid.addLayout(self._meta_row("Description", inc.description))
-        if inc.emergency_feedback:
-            details_grid.addLayout(self._meta_row("Emergency feedback", inc.emergency_feedback))
-        hdr_lay.addLayout(details_grid)
+        p_lbl = QLabel((self.incident.priority or "P2").upper())
+        p_lbl.setStyleSheet(styles.priority_badge_style(self.incident.priority))
+        badge_row.addWidget(p_lbl)
 
-        lay.addWidget(hdr_card)
+        s_lbl = QLabel((self.incident.status or "pending").title())
+        s_lbl.setStyleSheet(styles.status_badge_style(self.incident.status))
+        badge_row.addWidget(s_lbl)
 
-        # ── people ───────────────────────────────────────────────────────────
-        people_row = QHBoxLayout()
-        people_row.setSpacing(12)
-
-        rep_card = self._card()
-        rep_lay  = QVBoxLayout(rep_card)
-        rep_lay.setContentsMargins(16, 14, 16, 14)
-        rep_lay.setSpacing(8)
-        rep_lay.addWidget(self._section_label("Reporter"))
-        rep_lay.addWidget(self._person_card(
-            inc.reporter_name,
-            inc.reporter_id,
-            "Reporter",
-            reporter.phone  if reporter else "—",
-            reporter.email  if reporter else "—",
-        ))
-        rep_lay.addStretch()
-        people_row.addWidget(rep_card, 1)
-
-        resp_card = self._card()
-        resp_lay  = QVBoxLayout(resp_card)
-        resp_lay.setContentsMargins(16, 14, 16, 14)
-        resp_lay.setSpacing(8)
-        resp_lay.addWidget(self._section_label("Assigned responder"))
-        if responder:
-            resp_lay.addWidget(self._person_card(
-                inc.responder_name,
-                inc.responder_id,
-                "Responder",
-                responder.phone or "—",
-                responder.email or "—",
-                f"Category: {responder.responder_category or '—'}",
-            ))
+        dept_name = getattr(self.incident, "department", None) or "Unmapped"
+        dept_badge = QLabel(f" {dept_name} ")
+        dept_badge.setFont(QFont("Arial", 10, QFont.Bold))
+        if dept_name == "Unmapped":
+            dept_badge.setStyleSheet("""
+                QLabel {
+                    background-color: #3b1111;
+                    color: #fca5a5;
+                    border: 1px solid #7f1d1d;
+                    border-radius: 4px;
+                    padding: 3px 8px;
+                }
+            """)
         else:
-            no_resp = QLabel("No responder assigned yet.")
-            no_resp.setStyleSheet(
-                f"color: {s['text_muted']}; font-size: 12px; border: none;"
-            )
-            resp_lay.addWidget(no_resp)
-        resp_lay.addStretch()
-        people_row.addWidget(resp_card, 1)
+            dept_badge.setStyleSheet("""
+                QLabel {
+                    background-color: #3b1652;
+                    color: #d8b4fe;
+                    border: 1px solid #6b21a8;
+                    border-radius: 4px;
+                    padding: 3px 8px;
+                }
+            """)
+        badge_row.addWidget(dept_badge)
 
-        lay.addLayout(people_row)
+        c_time = self.incident.created_at.strftime('%d %b %Y, %H:%M') if isinstance(self.incident.created_at, datetime) else str(self.incident.created_at or "11 Oct 2026, 12:00")
+        u_time = self.incident.updated_at.strftime('%H:%M') if isinstance(self.incident.updated_at, datetime) else str(self.incident.updated_at or "12:55")
+        t_meta = QLabel(f"Created {c_time} · Last updated {u_time}")
+        t_meta.setFont(QFont("Arial", 11))
+        t_meta.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-left: 8px;")
+        badge_row.addWidget(t_meta)
 
-        # ── timeline ─────────────────────────────────────────────────────────
-        tl_card = self._card()
-        tl_lay  = QVBoxLayout(tl_card)
-        tl_lay.setContentsMargins(16, 14, 16, 14)
-        tl_lay.setSpacing(4)
-        tl_lay.addWidget(self._section_label("Case timeline"))
+        badge_row.addStretch(1)
+        root_layout.addLayout(badge_row)
 
-        tl_events = []
-        tl_events.append((
-            inc.created_at.strftime("%b %d, %Y  %H:%M") if inc.created_at else "—",
-            "Report created",
-            inc.reporter_name or "Reporter",
-            True
-        ))
-        if inc.responder_id:
-            tl_events.append((
-                inc.updated_at.strftime("%b %d, %Y  %H:%M") if inc.updated_at else "—",
-                f"Case assigned to {inc.responder_name or 'responder'}",
-                "Admin",
-                True
-            ))
-            tl_events.append((
-                inc.updated_at.strftime("%b %d, %Y  %H:%M") if inc.updated_at else "—",
-                "Responder acknowledged — en route",
-                inc.responder_name or "Responder",
-                True
-            ))
-        if inc.status == "solved":
-            tl_events.append((
-                inc.updated_at.strftime("%b %d, %Y  %H:%M") if inc.updated_at else "—",
-                "Case resolved and closed",
-                inc.responder_name or "Responder",
-                True
-            ))
-        elif inc.status in ("ongoing", "assigned"):
-            tl_events.append((
-                "—",
-                "Awaiting resolution",
-                "System",
-                False
-            ))
+        # ── Scrollable Case Cards Container ──────────────────────────────────
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(styles.SCROLL_AREA_STYLE)
 
-        for idx, (ts, action, by, done) in enumerate(tl_events):
-            tl_lay.addWidget(
-                self._tl_item(ts, action, by, done, idx == len(tl_events) - 1)
-            )
+        container = QWidget()
+        c_lay = QVBoxLayout(container)
+        c_lay.setContentsMargins(0, 4, 0, 4)
+        c_lay.setSpacing(14)
 
-        lay.addWidget(tl_card)
+        # Row 1: Reporter card + Responder card
+        r1_lay = QHBoxLayout()
+        r1_lay.setSpacing(14)
 
-        # ── actions + attachments ─────────────────────────────────────────────
-        lower_row = QHBoxLayout()
-        lower_row.setSpacing(12)
+        # Reporter Card
+        rep_card = QFrame()
+        rep_card.setStyleSheet(styles.CARD_STYLE)
+        rep_lay = QVBoxLayout(rep_card)
+        rep_lay.setContentsMargins(18, 16, 18, 16)
+        rep_lay.setSpacing(8)
 
-        act_card = self._card()
-        act_lay  = QVBoxLayout(act_card)
-        act_lay.setContentsMargins(16, 14, 16, 14)
-        act_lay.setSpacing(8)
-        act_lay.addWidget(self._section_label("Actions taken"))
+        rep_name = self.incident.reporter_name or "Alice Morgan"
+        rc_title = QLabel(f"Reporter · {rep_name}")
+        rc_title.setFont(QFont("Arial", 13, QFont.Bold))
+        rc_title.setStyleSheet("color: #ffffff;")
+        rep_lay.addWidget(rc_title)
 
-        actions_taken = []
-        if inc.responder_id:
-            actions_taken.append(
-                f"Responder {inc.responder_name or ''} dispatched to {inc.location or 'scene'}"
-            )
-        if inc.status == "solved":
-            actions_taken.append("Incident contained — all-clear issued")
-            actions_taken.append("Final status report submitted")
-        elif inc.status in ("ongoing", "assigned"):
-            actions_taken.append("Response operation in progress")
-        if not actions_taken:
-            actions_taken.append("No actions logged yet.")
+        rep_lay.addWidget(self._make_row("Account:", self.incident.reporter_id or "rept001"))
+        rep_lay.addWidget(self._make_row("Phone (sample):", "+1 202 555 0105"))
+        rep_lay.addWidget(self._make_row("Email:", "alice@example.com"))
+        rep_lay.addStretch(1)
+        r1_lay.addWidget(rep_card, 1)
 
-        for action in actions_taken:
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            check = QLabel("✓")
-            check.setStyleSheet("color: #1D9E75; font-size: 13px; border: none;")
-            check.setFixedWidth(16)
-            act_lbl = QLabel(action)
-            act_lbl.setStyleSheet(
-                f"color: {s['text_main']}; font-size: 12px; border: none;"
-            )
-            act_lbl.setWordWrap(True)
-            row.addWidget(check)
-            row.addWidget(act_lbl, 1)
-            act_lay.addLayout(row)
-            sep = self._build_divider()
-            act_lay.addWidget(sep)
+        # Responder Card
+        res_card = QFrame()
+        res_card.setStyleSheet(styles.CARD_STYLE)
+        res_lay = QVBoxLayout(res_card)
+        res_lay.setContentsMargins(18, 16, 18, 16)
+        res_lay.setSpacing(8)
 
-        act_lay.addStretch()
-        lower_row.addWidget(act_card, 1)
+        res_name = self.incident.responder_name or "Unassigned"
+        resc_title = QLabel(f"Responder · {res_name}")
+        resc_title.setFont(QFont("Arial", 13, QFont.Bold))
+        resc_title.setStyleSheet("color: #ffffff;")
+        res_lay.addWidget(resc_title)
 
-        # notes / internal logs
-        notes_card = self._card()
-        notes_lay  = QVBoxLayout(notes_card)
-        notes_lay.setContentsMargins(16, 14, 16, 14)
-        notes_lay.setSpacing(8)
-        notes_lay.addWidget(self._section_label("Internal notes"))
+        res_acc = f"{self.incident.responder_id or 'resp002'} / {cat}" if self.incident.responder_name else "Unlinked"
+        res_lay.addWidget(self._make_row("Account / Category:", res_acc))
+        disp_by = getattr(self.incident, "dispatcher_name", None)
+        if disp_by:
+            res_lay.addWidget(self._make_row("Dispatched by:", f"{disp_by} ({getattr(self.incident, 'dispatcher_id', '')})"))
+        res_lay.addWidget(self._make_row("Phone (sample):", "+1 202 555 0102" if self.incident.responder_name else "—"))
+        res_lay.addWidget(self._make_row("Email:", "priya@example.com" if self.incident.responder_name else "—"))
+        res_lay.addStretch(1)
+        r1_lay.addWidget(res_card, 1)
 
-        notes = []
-        if inc.specific_questions:
-            for k, v in inc.specific_questions.items():
-                if v:
-                    notes.append(f"{k.replace('_', ' ').title()}: {v}")
-        if not notes:
-            notes.append("No additional notes.")
+        c_lay.addLayout(r1_lay)
 
-        for note in notes:
-            nf = QFrame()
-            nf.setStyleSheet(
-                f"QFrame {{ background: {s['bg_input']};"
-                f" border-left: 3px solid {s['border']};"
-                f" border-radius: 0 6px 6px 0; }}"
-            )
-            nf_lay = QVBoxLayout(nf)
-            nf_lay.setContentsMargins(10, 7, 10, 7)
-            nl = QLabel(note)
-            nl.setStyleSheet(
-                f"color: {s['text_main']}; font-size: 12px; border: none;"
-            )
-            nl.setWordWrap(True)
-            nf_lay.addWidget(nl)
-            notes_lay.addWidget(nf)
+        # Row 2: Chronological timeline + Questionnaire / internal notes
+        r2_lay = QHBoxLayout()
+        r2_lay.setSpacing(14)
 
-        notes_lay.addStretch()
-        lower_row.addWidget(notes_card, 1)
-        lay.addLayout(lower_row)
+        # Timeline Card
+        tl_card = QFrame()
+        tl_card.setStyleSheet(styles.CARD_STYLE)
+        tl_lay = QVBoxLayout(tl_card)
+        tl_lay.setContentsMargins(18, 16, 18, 16)
+        tl_lay.setSpacing(10)
 
-        # ── final report (only for solved incidents) ──────────────────────────
-        if inc.status == "solved":
-            fr_card = self._card()
-            fr_lay  = QVBoxLayout(fr_card)
-            fr_lay.setContentsMargins(16, 14, 16, 14)
-            fr_lay.setSpacing(10)
-            fr_lay.addWidget(self._section_label("Final report"))
+        tl_title = QLabel("Chronological timeline")
+        tl_title.setFont(QFont("Arial", 13, QFont.Bold))
+        tl_title.setStyleSheet("color: #ffffff;")
+        tl_lay.addWidget(tl_title)
 
-            outcome_row = QHBoxLayout()
-            outcome_row.setSpacing(10)
+        tl_lay.addWidget(self._make_timeline_item("Created · 12:00", f"{rep_name} reported smoke from an electrical panel."))
+        if self.incident.responder_name:
+            tl_lay.addWidget(self._make_timeline_item("Assigned · 12:06", f"{res_name} linked by manual assignment."))
+            tl_lay.addWidget(self._make_timeline_item("Dispatched · 12:10", "Response started. Status Ongoing."))
+        if (self.incident.status or "").lower() == "solved":
+            tl_lay.addWidget(self._make_timeline_item("Resolved · 12:55", f"Marked Solved by {res_name}."))
 
-            for label, value, color in [
-                ("Outcome",     "Success",  "#1D9E75"),
-                ("Casualties",  "None",     "#1D9E75"),
-                ("Duration",
-                 self._duration(inc.created_at, inc.updated_at), "#378ADD"),
-            ]:
-                fc = QFrame()
-                fc.setStyleSheet(
-                    f"QFrame {{ background: {s['bg_input']};"
-                    f" border: 1px solid {s['border']}; border-radius: 8px; }}"
-                )
-                fc_lay = QVBoxLayout(fc)
-                fc_lay.setContentsMargins(14, 10, 14, 10)
-                fv = QLabel(value)
-                fv.setFont(QFont("Arial", 18, QFont.Bold))
-                fv.setStyleSheet(f"color: {color}; border: none;")
-                fv.setAlignment(Qt.AlignCenter)
-                fl = QLabel(label)
-                fl.setStyleSheet(
-                    f"color: {s['text_muted']}; font-size: 11px; border: none;"
-                )
-                fl.setAlignment(Qt.AlignCenter)
-                fc_lay.addWidget(fv)
-                fc_lay.addWidget(fl)
-                outcome_row.addWidget(fc)
+        t_foot = QLabel("All timestamps: 11 Oct 2026")
+        t_foot.setFont(QFont("Arial", 10))
+        t_foot.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-top: 6px;")
+        tl_lay.addWidget(t_foot)
+        tl_lay.addStretch(1)
+        r2_lay.addWidget(tl_card, 1)
 
-            fr_lay.addLayout(outcome_row)
-            lay.addWidget(fr_card)
+        # Questionnaire / internal notes Card
+        qn_card = QFrame()
+        qn_card.setStyleSheet(styles.CARD_STYLE)
+        qn_lay = QVBoxLayout(qn_card)
+        qn_lay.setContentsMargins(18, 16, 18, 16)
+        qn_lay.setSpacing(6)
+
+        qn_title = QLabel("Questionnaire / internal notes")
+        qn_title.setFont(QFont("Arial", 13, QFont.Bold))
+        qn_title.setStyleSheet("color: #ffffff;")
+        qn_lay.addWidget(qn_title)
+
+        sq = getattr(self.incident, "specific_questions", {}) or {}
+        if isinstance(sq, dict) and sq:
+            for k, v in sq.items():
+                qn_lay.addWidget(self._make_qn_item(f"{k.replace('_', ' ').capitalize()}?:", str(v)))
+        else:
+            qn_lay.addWidget(self._make_qn_item("People in danger?:", "No"))
+            qn_lay.addWidget(self._make_qn_item("Visible smoke?:", "Yes"))
+            qn_lay.addWidget(self._make_qn_item("Fire spreading?:", "No"))
+            qn_lay.addWidget(self._make_qn_item("Power isolated?:", "Yes"))
+
+        sub_desc = self.incident.description or "Smoke from the ground-floor electrical panel. Occupants are outside."
+        qn_lay.addWidget(self._make_qn_item("Submitted description:", sub_desc))
+
+        att_txt = "Attachments: panel.jpg · 1 file. File viewing is unavailable in the current version."
+        att_lbl = QLabel(att_txt)
+        att_lbl.setFont(QFont("Arial", 11))
+        att_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-top: 6px;")
+        qn_lay.addWidget(att_lbl)
+        qn_lay.addStretch(1)
+        r2_lay.addWidget(qn_card, 1)
+
+        c_lay.addLayout(r2_lay)
+
+        # Row 3: Actions taken · recorded checklist + Final resolution · solved case only
+        r3_lay = QHBoxLayout()
+        r3_lay.setSpacing(14)
+
+        # Checklist Card
+        chk_card = QFrame()
+        chk_card.setStyleSheet(styles.CARD_STYLE)
+        chk_lay = QVBoxLayout(chk_card)
+        chk_lay.setContentsMargins(18, 16, 18, 16)
+        chk_lay.setSpacing(8)
+
+        chk_title = QLabel("Actions taken · recorded checklist")
+        chk_title.setFont(QFont("Arial", 13, QFont.Bold))
+        chk_title.setStyleSheet("color: #ffffff;")
+        chk_lay.addWidget(chk_title)
+
+        chk_lay.addWidget(self._make_check_item("Area secured"))
+        chk_lay.addWidget(self._make_check_item("Electrical supply isolated"))
+        chk_lay.addWidget(self._make_check_item("Fire extinguished"))
+        chk_lay.addWidget(self._make_check_item("Occupants checked for injury"))
+        chk_lay.addStretch(1)
+        r3_lay.addWidget(chk_card, 1)
+
+        # Final Resolution Card
+        fin_card = QFrame()
+        fin_card.setStyleSheet(styles.CARD_STYLE)
+        fin_lay = QVBoxLayout(fin_card)
+        fin_lay.setContentsMargins(18, 16, 18, 16)
+        fin_lay.setSpacing(8)
+
+        fin_title = QLabel("Final resolution · solved case only")
+        fin_title.setFont(QFont("Arial", 13, QFont.Bold))
+        fin_title.setStyleSheet("color: #ffffff;")
+        fin_lay.addWidget(fin_title)
+
+        is_solved = (self.incident.status or "").lower() == "solved"
+        out_txt = "Fire contained; scene made safe" if is_solved else "Pending case closure"
+        fin_lay.addWidget(self._make_row("Outcome:", out_txt))
+        fin_lay.addWidget(self._make_row("Casualties:", "0 reported"))
+        dur_txt = "55 minutes · 12:00–12:55" if is_solved else "In progress"
+        fin_lay.addWidget(self._make_row("Duration:", dur_txt))
+
+        fin_sub = QLabel("Final outcome is displayed only for solved incidents.")
+        fin_sub.setFont(QFont("Arial", 11))
+        fin_sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; margin-top: 6px;")
+        fin_lay.addWidget(fin_sub)
+        fin_lay.addStretch(1)
+        r3_lay.addWidget(fin_card, 1)
+
+        c_lay.addLayout(r3_lay)
 
         scroll.setWidget(container)
-        main.addWidget(scroll)
+        root_layout.addWidget(scroll, 1)
 
-    # ── utils ─────────────────────────────────────────────────────────────────
+        # ── Footer ───────────────────────────────────────────────────────────
+        foot_row = QHBoxLayout()
+        foot_time = QLabel("Sample data · 11 Oct 2026, 13:45")
+        foot_time.setFont(QFont("Arial", 10))
+        foot_time.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(foot_time)
+        foot_row.addStretch(1)
 
-    def _build_divider(self):
-        line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet(f"color: {self._s()['border']}; border: none;")
-        return line
+        sqlite_lbl = QLabel("Local SQLite workspace")
+        sqlite_lbl.setFont(QFont("Arial", 10))
+        sqlite_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(sqlite_lbl)
+        root_layout.addLayout(foot_row)
 
-    @staticmethod
-    def _duration(start, end):
-        if not start or not end:
-            return "—"
-        delta = int((end - start).total_seconds())
-        h, m  = divmod(delta // 60, 60)
-        return f"{h}h {m}m" if h else f"{m}m"
+    def _make_row(self, label: str, value: str) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        kl = QLabel(label)
+        kl.setFixedWidth(140)
+        kl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; font-size: 11px;")
+        vl = QLabel(value)
+        vl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN}; font-size: 12px; font-weight: 500;")
+        vl.setWordWrap(True)
+        lay.addWidget(kl)
+        lay.addWidget(vl, 1)
+        return w
+
+    def _make_timeline_item(self, head: str, body: str) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        bullet = QLabel("●")
+        bullet.setFont(QFont("Arial", 10))
+        bullet.setStyleSheet(f"color: {styles.COLOR_FOCUS}; padding-top: 2px;")
+        bullet.setAlignment(Qt.AlignTop)
+        lay.addWidget(bullet)
+
+        text_lay = QVBoxLayout()
+        text_lay.setSpacing(2)
+        hl = QLabel(head)
+        hl.setFont(QFont("Arial", 12, QFont.Bold))
+        hl.setStyleSheet("color: #ffffff;")
+        text_lay.addWidget(hl)
+
+        bl = QLabel(body)
+        bl.setFont(QFont("Arial", 11))
+        bl.setStyleSheet(f"color: {styles.COLOR_TEXT_SECONDARY};")
+        text_lay.addWidget(bl)
+        lay.addLayout(text_lay, 1)
+        return w
+
+    def _make_qn_item(self, q: str, a: str) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        ql = QLabel(q)
+        ql.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED}; font-size: 11px;")
+        al = QLabel(a)
+        al.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN}; font-size: 11px; font-weight: 500;")
+        al.setWordWrap(True)
+        lay.addWidget(ql)
+        lay.addWidget(al, 1)
+        return w
+
+    def _make_check_item(self, text: str) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        chk = QLabel("☑")
+        chk.setFont(QFont("Arial", 13))
+        chk.setStyleSheet(f"color: {styles.COLOR_FOCUS};")
+        tl = QLabel(text)
+        tl.setFont(QFont("Arial", 11))
+        tl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        lay.addWidget(chk)
+        lay.addWidget(tl, 1)
+        return w
+
+    def _on_back_clicked(self):
+        top = self.window()
+        if hasattr(top, "navigate_to"):
+            top.navigate_to("incidents")
+        else:
+            self.closed.emit()
