@@ -3,18 +3,15 @@
 # 6-General questions for all incidents
 general_questions = {
     "location": "What is the address of the emergency?",
-    "phone_number": "What is the phone number you're calling from?",
-    "name": "What is your name?",
     "incident_description": "Tell us exactly what happened.",
-    "time_of_incident": "When did the incident occur? (Provide date and time)",
     "number_of_people_involved": "How many people are involved or affected?",
-    "is_anyone_injured": "Is anyone injured? If yes, what are the injuries?",
-    "is_it_still_happening": "Is the situation still ongoing?",
-    "any_danger_to_others": "Is there any immediate danger to others nearby?",
-    "any_weapons_involved": "Are there any weapons or hazardous materials involved?",
-    "your_current_safety": "Are you currently in a safe location?",
-    "first_responder_needed": "Do you think you need police, fire, or medical assistance first?",
-    "access_to_location": "Is there any difficulty accessing the location (e.g., locked gate, narrow alley)?"
+    "is_anyone_injured": "Is anyone injured? If yes, describe the injuries.",
+    "is_it_still_happening": "Is the situation still ongoing? (yes/no)",
+    "any_danger_to_others": "Is there any immediate danger to others nearby? (yes/no)",
+    "any_weapons_involved": "Are there any weapons or hazardous materials involved? (yes/no)",
+    "your_current_safety": "Are you currently in a safe location? (yes/no)",
+    "first_responder_needed": "What type of assistance is needed first? (Police / Fire / Medical)",
+    "access_to_location": "Is there any difficulty accessing the location? (e.g., locked gate, narrow road)"
 }
 
 # 7-Incident-specific questions 
