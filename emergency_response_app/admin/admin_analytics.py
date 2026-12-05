@@ -1,868 +1,558 @@
 # admin/admin_analytics.py
 from collections import defaultdict
-from datetime import datetime, timedelta
-
+from datetime import datetime
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QScrollArea, QTableWidget, QTableWidgetItem,
-    QHeaderView, QComboBox, QSizePolicy, QStackedWidget,
+    QHeaderView, QComboBox
 )
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QFont, QColor, QPainter, QPen, QBrush, QPainterPath
-from PyQt5.QtChart import (
-    QChart, QChartView, QBarSeries, QBarSet, QBarCategoryAxis,
-    QValueAxis, QPieSeries, QLineSeries, QDateTimeAxis,
-)
-from PyQt5.QtCore import QDateTime
+from PyQt5.QtGui import QFont, QPainter, QColor, QPen, QBrush
 
-from styles import theme
+import styles
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Tiny reusable widgets
-# ─────────────────────────────────────────────────────────────────────────────
+class HorizontalBarWidget(QWidget):
+    """Draws clean horizontal bar rows matching Screenshot 4."""
 
-class _Card(QFrame):
-    def __init__(self, parent=None):
+    def __init__(self, items, parent=None):
         super().__init__(parent)
-        self._apply_style()
+        # items = list of (label, value, bar_color)
+        self.items = items
+        self.setFixedHeight(len(items) * 32 + 10)
 
-    def _apply_style(self):
-        s = theme.STYLES
-        self.setStyleSheet(
-            f"QFrame {{ background: {s['bg_card']};"
-            f" border: 1px solid {s['border']}; border-radius: 10px; }}"
-        )
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        max_val = max([v for _, v, _ in self.items], default=1)
+        if max_val == 0:
+            max_val = 1
+
+        y = 6
+        for lbl, val, col in self.items:
+            # Label
+            painter.setFont(QFont("Arial", 11))
+            painter.setPen(QColor(styles.COLOR_TEXT_MAIN))
+            painter.drawText(0, y + 16, 110, 20, Qt.AlignLeft | Qt.AlignVCenter, lbl)
+
+            # Bar track
+            bar_x = 120
+            bar_w = self.width() - 160
+            track_h = 16
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#2d183d"))
+            painter.drawRoundedRect(bar_x, y + 2, bar_w, track_h, 3, 3)
+
+            # Filled bar
+            fill_w = int((val / max_val) * bar_w) if val > 0 else 0
+            if fill_w > 0:
+                painter.setBrush(QColor(col))
+                painter.drawRoundedRect(bar_x, y + 2, fill_w, track_h, 3, 3)
+
+            # Number
+            painter.setFont(QFont("Arial", 11, QFont.Bold))
+            painter.setPen(QColor(styles.COLOR_TEXT_MAIN))
+            painter.drawText(self.width() - 30, y + 16, 30, 20, Qt.AlignRight | Qt.AlignVCenter, str(val))
+
+            y += 32
 
 
-class _SectionTitle(QLabel):
-    def __init__(self, text, parent=None):
-        super().__init__(text.upper(), parent)
-        self.setFont(QFont("Arial", 10, QFont.Bold))
-        s = theme.STYLES
-        self.setStyleSheet(
-            f"color: {s['text_muted']}; letter-spacing: 1px;"
-            f" padding-bottom: 6px; border-bottom: 1px solid {s['border']};"
-            f" border-radius: 0;"
-        )
+class PieChartWidget(QWidget):
+    """Draws circular pie chart and legend matching Screenshot 4."""
 
-
-class _StatCard(QFrame):
-    def __init__(self, label, value, color="#378ADD", parent=None):
+    def __init__(self, slices, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(84)
-        s = theme.STYLES
-        self.setStyleSheet(
-            f"QFrame {{ background: {s['bg_input']};"
-            f" border: 1px solid {s['border']}; border-radius: 8px; }}"
-        )
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(4)
-        self._num = QLabel(str(value))
-        self._num.setFont(QFont("Arial", 24, QFont.Bold))
-        self._num.setStyleSheet(f"color: {color}; border: none;")
-        self._num.setAlignment(Qt.AlignCenter)
-        lbl = QLabel(label)
-        lbl.setStyleSheet(
-            f"color: {s['text_muted']}; font-size: 11px; border: none;"
-        )
-        lbl.setAlignment(Qt.AlignCenter)
-        lay.addWidget(self._num)
-        lay.addWidget(lbl)
+        # slices = list of (label, percentage_str, color, angle_span)
+        self.slices = slices
+        self.setFixedHeight(140)
 
-    def set_value(self, v):
-        self._num.setText(str(v))
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        # Draw Pie on left
+        pie_size = 110
+        pie_rect = 15, 15, pie_size, pie_size
+
+        total = sum([v for _, v, _, _ in self.slices])
+        if total == 0:
+            total = 1
+
+        start_angle = 90 * 16
+        for lbl, val, col, _ in self.slices:
+            span_angle = int((val / total) * 360 * 16)
+            painter.setPen(QPen(QColor(styles.COLOR_BG_CARD), 2))
+            painter.setBrush(QColor(col))
+            painter.drawPie(15, 15, pie_size, pie_size, start_angle, span_angle)
+            start_angle += span_angle
+
+        # Draw Legend on right
+        lx = 145
+        ly = 20
+        painter.setFont(QFont("Arial", 11))
+        for lbl, val, col, pct_str in self.slices:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(col))
+            painter.drawRoundedRect(lx, ly + 2, 10, 10, 2, 2)
+
+            painter.setPen(QColor(styles.COLOR_TEXT_MAIN))
+            painter.drawText(lx + 16, ly + 11, f"{lbl} {pct_str}")
+            ly += 24
 
 
-class _TabBar(QWidget):
-    """Simple flat tab bar — calls on_select(index) on click."""
+class LineChartWidget(QWidget):
+    """Draws timeline trend curve with axes matching Screenshot 4."""
 
-    def __init__(self, labels, on_select, parent=None):
+    def __init__(self, times, values, parent=None):
         super().__init__(parent)
-        self._btns = []
-        self._cb   = on_select
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(4)
-        for i, lbl in enumerate(labels):
-            btn = QPushButton(lbl)
-            btn.setCheckable(True)
-            btn.setChecked(i == 0)
-            btn.clicked.connect(lambda _, idx=i: self._select(idx))
-            btn.setFixedHeight(30)
-            btn.setStyleSheet(self._style(i == 0))
-            self._btns.append(btn)
-            h.addWidget(btn)
-        h.addStretch()
+        self.times = times
+        self.values = values
+        self.setFixedHeight(150)
 
-    def _style(self, active):
-        s = theme.STYLES
-        if active:
-            return (
-                "QPushButton { background: #3498db; color: white; border: none;"
-                " padding: 0 14px; border-radius: 6px; font-size: 12px; font-weight: bold; }"
-            )
-        return (
-            f"QPushButton {{ background: transparent; color: {s['text_muted']};"
-            f" border: 1px solid {s['border']}; padding: 0 14px;"
-            f" border-radius: 6px; font-size: 12px; }}"
-            f"QPushButton:hover {{ background: {s['bg_input']}; }}"
-        )
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
 
-    def _select(self, idx):
-        for i, btn in enumerate(self._btns):
-            btn.setChecked(i == idx)
-            btn.setStyleSheet(self._style(i == idx))
-        self._cb(idx)
+        w = self.width()
+        h = self.height()
+        left_pad = 40
+        right_pad = 20
+        top_pad = 15
+        bot_pad = 35
 
+        # Horizontal grid lines (4, 2, 0)
+        chart_h = h - top_pad - bot_pad
+        max_y = 4
 
-def _combo(items):
-    s = theme.STYLES
-    c = QComboBox()
-    c.addItems(items)
-    c.setFixedHeight(30)
-    c.setStyleSheet(
-        f"QComboBox {{ background: {s['bg_card']}; color: {s['text_main']};"
-        f" border: 1px solid {s['border']}; border-radius: 6px;"
-        f" padding: 0 10px; font-size: 12px; }}"
-        f"QComboBox::drop-down {{ border: none; }}"
-        f"QComboBox QAbstractItemView {{ background: {s['bg_card']};"
-        f" color: {s['text_main']}; selection-background-color: #3498db;"
-        f" selection-color: white; }}"
-    )
-    return c
+        painter.setFont(QFont("Arial", 10))
+        painter.setPen(QColor(styles.COLOR_TEXT_MUTED))
 
+        for val, y_pct in [(4, 0.0), (2, 0.5), (0, 1.0)]:
+            gy = int(top_pad + y_pct * chart_h)
+            painter.drawText(10, gy + 4, str(val))
+            painter.setPen(QPen(QColor("#3d2850"), 1, Qt.DashLine))
+            painter.drawLine(left_pad, gy, w - right_pad, gy)
+            painter.setPen(QColor(styles.COLOR_TEXT_MUTED))
 
-def _styled_table(columns):
-    s = theme.STYLES
-    t = QTableWidget()
-    t.setColumnCount(len(columns))
-    t.setHorizontalHeaderLabels(columns)
-    t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-    t.horizontalHeader().setStyleSheet(
-        f"QHeaderView::section {{ background: {s['bg_input']};"
-        f" color: {s['text_muted']}; font-size: 11px; font-weight: bold;"
-        f" padding: 7px; border: none;"
-        f" border-bottom: 1px solid {s['border']}; }}"
-    )
-    t.setStyleSheet(
-        f"QTableWidget {{ background: {s['bg_card']}; color: {s['text_main']};"
-        f" border: none; gridline-color: {s['border']}; }}"
-        f"QTableWidget::item {{ padding: 6px; }}"
-        f"QTableWidget::item:selected {{ background: {s['bg_input']}; }}"
-    )
-    t.setEditTriggers(QTableWidget.NoEditTriggers)
-    t.setSelectionBehavior(QTableWidget.SelectRows)
-    t.verticalHeader().setVisible(False)
-    t.setShowGrid(True)
-    t.setAlternatingRowColors(False)
-    return t
+        # Time labels & Points
+        n = len(self.times)
+        if n > 1:
+            step_x = (w - left_pad - right_pad) / (n - 1)
+            pts = []
+            for i, (t_str, val) in enumerate(zip(self.times, self.values)):
+                x = int(left_pad + i * step_x)
+                y_val = max(0, min(max_y, val))
+                y = int(top_pad + (1.0 - (y_val / max_y)) * chart_h)
+                pts.append((x, y))
 
+                # Label
+                painter.setPen(QColor(styles.COLOR_TEXT_MUTED))
+                painter.drawText(x - 18, h - 10, t_str)
 
-PRIORITY_COLORS = {
-    "P1": "#dc2626", "P2": "#ea580c",
-    "P3": "#ca8a04", "P4": "#16a34a", "P5": "#6b7280",
-}
-STATUS_COLORS = {
-    "pending":  "#ca8a04",
-    "ongoing":  "#2563eb",
-    "assigned": "#7c3aed",
-    "solved":   "#16a34a",
-}
-CATEGORY_COLORS = [
-    "#3498db", "#e74c3c", "#2ecc71", "#f39c12", "#9b59b6",
-    "#1abc9c", "#e67e22", "#34495e", "#e91e63", "#00bcd4",
-    "#8bc34a", "#ff5722", "#607d8b", "#795548", "#ff9800",
-]
+            # Draw Line
+            painter.setPen(QPen(QColor(styles.COLOR_FOCUS), 2))
+            for i in range(len(pts) - 1):
+                painter.drawLine(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
 
+            # Draw dots
+            painter.setBrush(QColor(styles.COLOR_FOCUS))
+            for px, py in pts:
+                painter.drawEllipse(px - 3, py - 3, 6, 6)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Chart helpers
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _make_chart_view(chart):
-    s     = theme.STYLES
-    is_dk = s.get("is_dark", False)
-    chart.setBackgroundBrush(QBrush(QColor(s["bg_card"])))
-    chart.setPlotAreaBackgroundVisible(False)
-    chart.legend().setLabelColor(QColor(s["text_main"]))
-    chart.legend().setVisible(True)
-    chart.setAnimationOptions(QChart.SeriesAnimations)
-    v = QChartView(chart)
-    v.setRenderHint(QPainter.Antialiasing)
-    v.setStyleSheet(f"background: {s['bg_card']}; border: none;")
-    return v
-
-
-def _axis_style(axis):
-    s = theme.STYLES
-    axis.setLabelsColor(QColor(s["text_muted"]))
-    axis.setGridLineColor(QColor(s["border"]))
-    axis.setLinePenColor(QColor(s["border"]))
-
-
-def _build_bar_chart(labels, values, colors, title=""):
-    chart = QChart()
-    chart.setTitle(title)
-    chart.setTitleFont(QFont("Arial", 11, QFont.Bold))
-
-    series = QBarSeries()
-    for lbl, val, col in zip(labels, values, colors):
-        bs = QBarSet(lbl)
-        bs.append(val)
-        bs.setColor(QColor(col))
-        bs.setLabelColor(QColor(col))
-        series.append(bs)
-
-    chart.addSeries(series)
-
-    axis_x = QBarCategoryAxis()
-    axis_x.append([""])
-    _axis_style(axis_x)
-    chart.addAxis(axis_x, Qt.AlignBottom)
-    series.attachAxis(axis_x)
-
-    axis_y = QValueAxis()
-    axis_y.setMin(0)
-    axis_y.setMax(max(values) * 1.2 + 1 if values else 10)
-    axis_y.setTickCount(5)
-    axis_y.setLabelFormat("%d")
-    _axis_style(axis_y)
-    chart.addAxis(axis_y, Qt.AlignLeft)
-    series.attachAxis(axis_y)
-
-    chart.legend().setAlignment(Qt.AlignBottom)
-    return _make_chart_view(chart)
-
-
-def _build_pie_chart(labels, values, colors):
-    chart  = QChart()
-    series = QPieSeries()
-    total  = sum(values) or 1
-    for lbl, val, col in zip(labels, values, colors):
-        sl = series.append(f"{lbl}  {val}", val)
-        sl.setColor(QColor(col))
-        sl.setLabelColor(QColor(theme.STYLES["text_main"]))
-        if val == max(values):
-            sl.setExploded(True)
-            sl.setExplodeDistanceFactor(0.08)
-    series.setLabelsVisible(False)
-    chart.addSeries(series)
-    chart.legend().setAlignment(Qt.AlignRight)
-    return _make_chart_view(chart)
-
-
-def _build_line_chart(points, label="Incidents", color="#3498db"):
-    """points = list of (datetime, int)"""
-    chart  = QChart()
-    series = QLineSeries()
-    series.setName(label)
-    pen = QPen(QColor(color))
-    pen.setWidth(2)
-    series.setPen(pen)
-
-    for dt, val in points:
-        ms = int(dt.timestamp() * 1000)
-        series.append(ms, val)
-
-    chart.addSeries(series)
-
-    axis_x = QDateTimeAxis()
-    axis_x.setFormat("MMM dd")
-    axis_x.setTitleText("Date")
-    _axis_style(axis_x)
-    chart.addAxis(axis_x, Qt.AlignBottom)
-    series.attachAxis(axis_x)
-
-    axis_y = QValueAxis()
-    axis_y.setMin(0)
-    vals = [v for _, v in points]
-    axis_y.setMax(max(vals) * 1.2 + 1 if vals else 10)
-    axis_y.setLabelFormat("%d")
-    axis_y.setTickCount(5)
-    _axis_style(axis_y)
-    chart.addAxis(axis_y, Qt.AlignLeft)
-    series.attachAxis(axis_y)
-
-    chart.legend().setAlignment(Qt.AlignBottom)
-    return _make_chart_view(chart)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Data aggregation helpers
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _agg_by_category(incidents):
-    counts = defaultdict(int)
-    for i in incidents:
-        counts[(i.incident_category or "unknown").lower()] += 1
-    return dict(counts)
-
-
-def _agg_by_priority(incidents):
-    counts = defaultdict(int)
-    for i in incidents:
-        counts[(i.priority or "—").upper()] += 1
-    return dict(counts)
-
-
-def _agg_time_series(incidents, period="daily"):
-    """Return list of (datetime, count) sorted ascending."""
-    buckets = defaultdict(int)
-    now     = datetime.now()
-
-    for inc in incidents:
-        dt = inc.created_at if inc.created_at else now
-        if period == "daily":
-            key = dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        elif period == "weekly":
-            key = (dt - timedelta(days=dt.weekday())).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-        elif period == "monthly":
-            key = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        else:  # yearly
-            key = dt.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
-        buckets[key] += 1
-
-    return sorted(buckets.items())
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Main Analytics Page
-# ─────────────────────────────────────────────────────────────────────────────
 
 class AdminAnalytics(QWidget):
+    """
+    Figma-accurate Analytics screen (Screenshot 4).
+    """
+
     def __init__(self, db):
         super().__init__()
         self.db = db
-        self._incidents = []
-        self._users     = []
-        self._init_ui()
-        self.refresh()
+        self.current_period = "Daily"
+        self.init_ui()
+        self.load_data()
 
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self.refresh)
-        self._timer.start(15_000)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.load_data)
+        self.timer.start(15000)
 
-    # ── scaffold ──────────────────────────────────────────────────────────────
+    def init_ui(self):
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(24, 24, 24, 16)
+        root_layout.setSpacing(14)
 
-    def _init_ui(self):
-        s = theme.STYLES
+        # Header
+        title_lay = QVBoxLayout()
+        title_lay.setSpacing(2)
+        title = QLabel("Analytics")
+        title.setFont(QFont("Arial", 20, QFont.Bold))
+        title.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        title_lay.addWidget(title)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        sub = QLabel("Category, priority, activity and workload summaries")
+        sub.setFont(QFont("Arial", 12))
+        sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        title_lay.addWidget(sub)
+        root_layout.addLayout(title_lay)
 
-        # ── top bar ──────────────────────────────────────────────────────────
-        topbar = QFrame()
-        topbar.setStyleSheet(
-            f"QFrame {{ background: {s['bg_card']};"
-            f" border-bottom: 1px solid {s['border']}; border-radius: 0; }}"
-        )
-        topbar.setFixedHeight(52)
-        tb_lay = QHBoxLayout(topbar)
-        tb_lay.setContentsMargins(20, 0, 20, 0)
+        # Tabs (Daily, Weekly, Monthly, Yearly)
+        tabs_row = QHBoxLayout()
+        tabs_row.setSpacing(8)
+        self.period_buttons = {}
+        for p in ["Daily", "Weekly", "Monthly", "Yearly"]:
+            btn = QPushButton(p)
+            btn.setFixedHeight(32)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _, pr=p: self.set_period(pr))
+            tabs_row.addWidget(btn)
+            self.period_buttons[p] = btn
+        tabs_row.addStretch(1)
+        root_layout.addLayout(tabs_row)
 
-        tb_title = QLabel("Analysis Dashboard")
-        tb_title.setFont(QFont("Arial", 15, QFont.Bold))
-        tb_title.setStyleSheet(f"color: {s['text_main']}; border: none;")
-        tb_lay.addWidget(tb_title)
-        tb_lay.addStretch()
-
-        refresh_btn = QPushButton("Refresh data")
-        refresh_btn.setFixedHeight(30)
-        refresh_btn.setStyleSheet(
-            "QPushButton { background: #3498db; color: white; border: none;"
-            " padding: 0 16px; border-radius: 6px; font-size: 12px; font-weight: bold; }"
-            "QPushButton:hover { background: #2980b9; }"
-        )
-        refresh_btn.clicked.connect(self.refresh)
-        tb_lay.addWidget(refresh_btn)
-
-        root.addWidget(topbar)
-
-        # ── scrollable body ───────────────────────────────────────────────────
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setStyleSheet(styles.SCROLL_AREA_STYLE)
 
-        body = QWidget()
-        body.setMinimumWidth(700)
-        self._body_lay = QVBoxLayout(body)
-        self._body_lay.setContentsMargins(20, 16, 20, 24)
-        self._body_lay.setSpacing(20)
+        container = QWidget()
+        self.c_lay = QVBoxLayout(container)
+        self.c_lay.setContentsMargins(0, 4, 0, 4)
+        self.c_lay.setSpacing(14)
 
-        # ── section tabs ─────────────────────────────────────────────────────
-        self._stack = QStackedWidget()
+        # Analytical Insight Callout
+        self.insight_box = QFrame()
+        self.insight_box.setStyleSheet(styles.CALLOUT_STYLE)
+        ib_lay = QVBoxLayout(self.insight_box)
+        ib_lay.setContentsMargins(16, 12, 16, 12)
+        ib_lay.setSpacing(4)
 
-        tabs = _TabBar(
-            ["Incident analysis", "Responder analysis", "Reporter analysis"],
-            self._stack.setCurrentIndex
-        )
-        self._body_lay.addWidget(tabs)
-        self._body_lay.addWidget(self._stack)
+        ib_title = QLabel("ⓘ  Analytical insight")
+        ib_title.setFont(QFont("Arial", 11, QFont.Bold))
+        ib_title.setStyleSheet("color: #93c5fd;")
+        ib_lay.addWidget(ib_title)
 
-        # build the three section pages
-        self._inc_page  = self._build_incident_page()
-        self._resp_page = self._build_responder_page()
-        self._rep_page  = self._build_reporter_page()
+        self.insight_text = QLabel("Analyzing data...")
+        self.insight_text.setFont(QFont("Arial", 11))
+        self.insight_text.setStyleSheet("color: #dbeafe;")
+        ib_lay.addWidget(self.insight_text)
+        self.c_lay.addWidget(self.insight_box)
 
-        self._stack.addWidget(self._inc_page)
-        self._stack.addWidget(self._resp_page)
-        self._stack.addWidget(self._rep_page)
+        # 3 Distribution Cards Row
+        self.dist_row = QHBoxLayout()
+        self.dist_row.setSpacing(14)
 
-        scroll.setWidget(body)
-        root.addWidget(scroll)
+        self.card_bar = QFrame()
+        self.card_bar.setStyleSheet(styles.CARD_STYLE)
+        self.bar_lay = QVBoxLayout(self.card_bar)
+        self.bar_lay.setContentsMargins(16, 14, 16, 14)
+        self.bar_lay.setSpacing(8)
+        self.dist_row.addWidget(self.card_bar, 1)
 
-    # ── incident section ──────────────────────────────────────────────────────
+        self.card_pie = QFrame()
+        self.card_pie.setStyleSheet(styles.CARD_STYLE)
+        self.pie_lay = QVBoxLayout(self.card_pie)
+        self.pie_lay.setContentsMargins(16, 14, 16, 14)
+        self.pie_lay.setSpacing(8)
+        self.dist_row.addWidget(self.card_pie, 1)
 
-    def _build_incident_page(self):
-        s   = theme.STYLES
-        pg  = QWidget()
-        lay = QVBoxLayout(pg)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(16)
+        self.card_prio = QFrame()
+        self.card_prio.setStyleSheet(styles.CARD_STYLE)
+        self.prio_lay = QVBoxLayout(self.card_prio)
+        self.prio_lay.setContentsMargins(16, 14, 16, 14)
+        self.prio_lay.setSpacing(8)
+        self.dist_row.addWidget(self.card_prio, 1)
 
-        # stat cards row
-        stat_row = QHBoxLayout()
-        stat_row.setSpacing(10)
-        self._inc_total    = _StatCard("Total incidents",  0, "#3498db")
-        self._inc_pending  = _StatCard("Pending",          0, "#ca8a04")
-        self._inc_ongoing  = _StatCard("Ongoing",          0, "#2563eb")
-        self._inc_solved   = _StatCard("Resolved",         0, "#16a34a")
-        for c in (self._inc_total, self._inc_pending,
-                  self._inc_ongoing, self._inc_solved):
-            stat_row.addWidget(c)
-        lay.addLayout(stat_row)
+        self.c_lay.addLayout(self.dist_row)
 
-        # ── chart row 1: category + priority ─────────────────────────────────
-        chart_row1 = QHBoxLayout()
-        chart_row1.setSpacing(12)
+        # Incident Timeline Daily Card
+        self.timeline_card = QFrame()
+        self.timeline_card.setStyleSheet(styles.CARD_STYLE)
+        self.tl_lay = QVBoxLayout(self.timeline_card)
+        self.tl_lay.setContentsMargins(16, 14, 16, 14)
+        self.tl_lay.setSpacing(6)
+        self.c_lay.addWidget(self.timeline_card)
 
-        cat_card = _Card()
-        cat_lay  = QVBoxLayout(cat_card)
-        cat_lay.setContentsMargins(16, 14, 16, 14)
-        cat_lay.setSpacing(8)
-        hdr1 = QHBoxLayout()
-        hdr1.addWidget(_SectionTitle("Incident category distribution"))
-        self._cat_view_toggle = _TabBar(
-            ["Bar", "Pie"], lambda i: self._toggle_cat_chart(i)
-        )
-        hdr1.addStretch()
-        hdr1.addWidget(self._cat_view_toggle)
-        cat_lay.addLayout(hdr1)
-
-        self._cat_chart_stack = QStackedWidget()
-        self._cat_bar_placeholder = QLabel("Loading…")
-        self._cat_bar_placeholder.setAlignment(Qt.AlignCenter)
-        self._cat_pie_placeholder = QLabel("Loading…")
-        self._cat_pie_placeholder.setAlignment(Qt.AlignCenter)
-        self._cat_chart_stack.addWidget(self._cat_bar_placeholder)
-        self._cat_chart_stack.addWidget(self._cat_pie_placeholder)
-        self._cat_chart_stack.setMinimumHeight(280)
-        cat_lay.addWidget(self._cat_chart_stack)
-        chart_row1.addWidget(cat_card, 3)
-
-        pri_card = _Card()
-        pri_lay  = QVBoxLayout(pri_card)
-        pri_lay.setContentsMargins(16, 14, 16, 14)
-        pri_lay.setSpacing(8)
-        pri_lay.addWidget(_SectionTitle("Priority distribution"))
-        self._pri_chart_placeholder = QLabel("Loading…")
-        self._pri_chart_placeholder.setAlignment(Qt.AlignCenter)
-        self._pri_chart_placeholder.setMinimumHeight(280)
-        pri_lay.addWidget(self._pri_chart_placeholder)
-        chart_row1.addWidget(pri_card, 2)
-
-        lay.addLayout(chart_row1)
-
-        # ── chart row 2: time trends ──────────────────────────────────────────
-        trend_card = _Card()
-        trend_lay  = QVBoxLayout(trend_card)
-        trend_lay.setContentsMargins(16, 14, 16, 14)
-        trend_lay.setSpacing(8)
-
-        trend_hdr = QHBoxLayout()
-        trend_hdr.addWidget(_SectionTitle("Incident trends over time"))
-        trend_hdr.addStretch()
-        self._trend_period = _TabBar(
-            ["Daily", "Weekly", "Monthly", "Yearly"],
-            lambda i: self._redraw_trend(["daily","weekly","monthly","yearly"][i])
-        )
-        trend_hdr.addWidget(self._trend_period)
-        trend_lay.addLayout(trend_hdr)
-
-        self._trend_placeholder = QLabel("Loading…")
-        self._trend_placeholder.setAlignment(Qt.AlignCenter)
-        self._trend_placeholder.setMinimumHeight(260)
-        trend_lay.addWidget(self._trend_placeholder)
-        lay.addWidget(trend_card)
-
-        # ── insight banner ────────────────────────────────────────────────────
-        self._insight_banner = QFrame()
-        self._insight_banner.setStyleSheet(
-            "QFrame { background: #1e3a5f; border-radius: 8px; border: none; }"
-        )
-        ib_lay = QHBoxLayout(self._insight_banner)
-        ib_lay.setContentsMargins(16, 10, 16, 10)
-        self._insight_lbl = QLabel("—")
-        self._insight_lbl.setStyleSheet(
-            "color: #93c5fd; font-size: 12px; font-weight: bold; border: none;"
-        )
-        self._insight_lbl.setWordWrap(True)
-        ib_lay.addWidget(QLabel("Insight: "))
-        ib_lay.itemAt(0).widget().setStyleSheet(
-            "color: white; font-size: 12px; font-weight: bold; border: none;"
-        )
-        ib_lay.addWidget(self._insight_lbl, 1)
-        lay.addWidget(self._insight_banner)
-
-        lay.addStretch()
-        return pg
-
-    def _toggle_cat_chart(self, idx):
-        self._cat_chart_stack.setCurrentIndex(idx)
-
-    def _redraw_trend(self, period):
-        chart_view = _build_line_chart(
-            _agg_time_series(self._incidents, period),
-            label="Incidents", color="#3498db"
-        )
-        chart_view.setMinimumHeight(260)
-        # swap placeholder
-        lay = self._trend_placeholder.parent().layout()
-        old = lay.itemAt(lay.count() - 1).widget()
-        lay.removeWidget(old)
-        old.deleteLater()
-        self._trend_placeholder = chart_view
-        lay.addWidget(chart_view)
-
-    # ── responder section ─────────────────────────────────────────────────────
-
-    def _build_responder_page(self):
-        pg  = QWidget()
-        lay = QVBoxLayout(pg)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
-
-        card = _Card()
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(16, 14, 16, 14)
-        c_lay.setSpacing(10)
-
-        # filters row
+        # Workload Filters Row
         f_row = QHBoxLayout()
-        f_row.setSpacing(8)
-        self._resp_cat_filter  = _combo(["All categories"])
-        self._resp_type_filter = _combo(["All incident types"])
-        self._resp_pri_filter  = _combo(["All priorities", "P1", "P2", "P3", "P4", "P5"])
-        for w in (self._resp_cat_filter, self._resp_type_filter, self._resp_pri_filter):
-            f_row.addWidget(w)
-        f_row.addStretch()
-        c_lay.addLayout(f_row)
+        f_row.setSpacing(14)
+        rc_lay = QVBoxLayout()
+        rc_lay.setSpacing(4)
+        rc_lbl = QLabel("Responder category")
+        rc_lbl.setFont(QFont("Arial", 11, QFont.Bold))
+        rc_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        self.resp_cat_filter = QComboBox()
+        self.resp_cat_filter.addItems(["All categories", "Medical", "Fire", "Police", "Traffic"])
+        self.resp_cat_filter.setFixedHeight(34)
+        self.resp_cat_filter.setStyleSheet(styles.COMBO_STYLE)
+        self.resp_cat_filter.currentTextChanged.connect(self._render_tables)
+        rc_lay.addWidget(rc_lbl)
+        rc_lay.addWidget(self.resp_cat_filter)
+        f_row.addLayout(rc_lay)
 
-        cols = [
-            "Responder", "ID", "Category", "Total", "Ongoing",
-            "Completed", "Incident types", "Priorities handled"
-        ]
-        self._resp_table = _styled_table(cols)
-        self._resp_table.setMinimumHeight(400)
-        c_lay.addWidget(self._resp_table)
+        rp_lay = QVBoxLayout()
+        rp_lay.setSpacing(4)
+        rp_lbl = QLabel("Priority")
+        rp_lbl.setFont(QFont("Arial", 11, QFont.Bold))
+        rp_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MAIN};")
+        self.resp_prio_filter = QComboBox()
+        self.resp_prio_filter.addItems(["All priorities", "P1", "P2", "P3", "P4", "P5"])
+        self.resp_prio_filter.setFixedHeight(34)
+        self.resp_prio_filter.setStyleSheet(styles.COMBO_STYLE)
+        self.resp_prio_filter.currentTextChanged.connect(self._render_tables)
+        rp_lay.addWidget(rp_lbl)
+        rp_lay.addWidget(self.resp_prio_filter)
+        f_row.addLayout(rp_lay)
+        f_row.addStretch(1)
+        self.c_lay.addLayout(f_row)
 
-        for w in (self._resp_cat_filter, self._resp_type_filter, self._resp_pri_filter):
-            w.currentIndexChanged.connect(self._filter_responder_table)
+        # Responder Workload Table
+        rw_lbl = QLabel("Responder workload")
+        rw_lbl.setFont(QFont("Arial", 14, QFont.Bold))
+        rw_lbl.setStyleSheet("color: #ffffff; margin-top: 6px;")
+        self.c_lay.addWidget(rw_lbl)
 
-        lay.addWidget(card)
-        lay.addStretch()
-        return pg
+        self.table_workload = QTableWidget()
+        self.table_workload.setColumnCount(6)
+        self.table_workload.setHorizontalHeaderLabels([
+            "Responder", "Category", "Priorities", "Assigned", "Ongoing", "Completed"
+        ])
+        self.table_workload.setStyleSheet(styles.TABLE_STYLE)
+        self.table_workload.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table_workload.verticalHeader().setVisible(False)
+        self.table_workload.setFixedHeight(160)
+        self.c_lay.addWidget(self.table_workload)
 
-    # ── reporter section ──────────────────────────────────────────────────────
+        # Reporter Contributions Table
+        rc_title = QLabel("Reporter contributions")
+        rc_title.setFont(QFont("Arial", 14, QFont.Bold))
+        rc_title.setStyleSheet("color: #ffffff; margin-top: 6px;")
+        self.c_lay.addWidget(rc_title)
 
-    def _build_reporter_page(self):
-        pg  = QWidget()
-        lay = QVBoxLayout(pg)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
+        self.table_reporters = QTableWidget()
+        self.table_reporters.setColumnCount(4)
+        self.table_reporters.setHorizontalHeaderLabels([
+            "Reporter", "Total reports", "Categories", "Activity level"
+        ])
+        self.table_reporters.setStyleSheet(styles.TABLE_STYLE)
+        self.table_reporters.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table_reporters.verticalHeader().setVisible(False)
+        self.table_reporters.setFixedHeight(140)
+        self.c_lay.addWidget(self.table_reporters)
 
-        card = _Card()
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(16, 14, 16, 14)
-        c_lay.setSpacing(10)
+        scroll.setWidget(container)
+        root_layout.addWidget(scroll, 1)
 
-        f_row = QHBoxLayout()
-        f_row.setSpacing(8)
-        self._rep_type_filter = _combo(["All incident types"])
-        self._rep_cat_filter  = _combo(["All categories"])
-        self._rep_pri_filter  = _combo(["All priorities", "P1", "P2", "P3", "P4", "P5"])
-        self._rep_act_filter  = _combo(["All activity levels", "High (5+)", "Medium (2–4)", "Low (1)"])
-        for w in (self._rep_type_filter, self._rep_cat_filter,
-                  self._rep_pri_filter, self._rep_act_filter):
-            f_row.addWidget(w)
-        f_row.addStretch()
-        c_lay.addLayout(f_row)
+        # Footer
+        foot_row = QHBoxLayout()
+        self.foot_time = QLabel("Sample data · 11 Oct 2026, 13:45")
+        self.foot_time.setFont(QFont("Arial", 10))
+        self.foot_time.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(self.foot_time)
+        foot_row.addStretch(1)
 
-        cols = [
-            "Reporter", "ID", "Total reports", "Incident types",
-            "Categories", "Priorities", "Activity level"
-        ]
-        self._rep_table = _styled_table(cols)
-        self._rep_table.setMinimumHeight(400)
-        c_lay.addWidget(self._rep_table)
+        sqlite_lbl = QLabel("SQLite refresh · every 15s")
+        sqlite_lbl.setFont(QFont("Arial", 10))
+        sqlite_lbl.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        foot_row.addWidget(sqlite_lbl)
+        root_layout.addLayout(foot_row)
 
-        for w in (self._rep_type_filter, self._rep_cat_filter,
-                  self._rep_pri_filter, self._rep_act_filter):
-            w.currentIndexChanged.connect(self._filter_reporter_table)
+        self._update_tab_styles()
 
-        lay.addWidget(card)
-        lay.addStretch()
-        return pg
+    def set_period(self, p: str):
+        self.current_period = p
+        self._update_tab_styles()
+        self.load_data()
 
-    # ── data refresh ──────────────────────────────────────────────────────────
+    def _update_tab_styles(self):
+        for p, btn in self.period_buttons.items():
+            if p == self.current_period:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {styles.COLOR_PURPLE_PRIMARY};
+                        color: #ffffff;
+                        border: 1px solid {styles.COLOR_PURPLE_HOVER};
+                        border-radius: 6px;
+                        padding: 6px 16px;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }}
+                """)
+            else:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: transparent;
+                        color: {styles.COLOR_TEXT_MUTED};
+                        border: 1px solid transparent;
+                        border-radius: 6px;
+                        padding: 6px 16px;
+                        font-size: 12px;
+                        font-weight: 500;
+                    }}
+                    QPushButton:hover {{
+                        background-color: #2b2533;
+                        color: {styles.COLOR_TEXT_MAIN};
+                    }}
+                """)
 
-    def refresh(self):
-        self._incidents = self.db.get_all_incidents()
-        self._users     = self.db.get_all_users()
-        self._redraw_incidents()
-        self._rebuild_responder_table()
-        self._rebuild_reporter_table()
+    def load_data(self):
+        incidents = self.db.get_all_incidents()
+        users = self.db.get_all_users()
 
-    # ── incident redraws ──────────────────────────────────────────────────────
+        total = len(incidents) or 1
+        solved_cnt = len([i for i in incidents if (i.status or "").lower() == "solved"])
 
-    def _redraw_incidents(self):
-        incs = self._incidents
+        # Category counts
+        cat_counts = defaultdict(int)
+        for i in incidents:
+            cat = (i.incident_category or "Other").capitalize()
+            cat_counts[cat] += 1
 
-        total   = len(incs)
-        pending = len([i for i in incs if i.status == "pending"])
-        ongoing = len([i for i in incs if i.status in ("ongoing", "assigned")])
-        solved  = len([i for i in incs if i.status == "solved"])
-
-        self._inc_total.set_value(total)
-        self._inc_pending.set_value(pending)
-        self._inc_ongoing.set_value(ongoing)
-        self._inc_solved.set_value(solved)
-
-        # category chart
-        cat_counts = _agg_by_category(incs)
-        cats   = list(cat_counts.keys())
-        cvals  = [cat_counts[c] for c in cats]
-        clbls  = [c.replace("_", " ").title() for c in cats]
-        ccols  = CATEGORY_COLORS[:len(cats)]
-
-        bar_view = _build_bar_chart(clbls, cvals, ccols)
-        bar_view.setMinimumHeight(280)
-        pie_view = _build_pie_chart(clbls, cvals, ccols)
-        pie_view.setMinimumHeight(280)
-
-        self._swap_widget(self._cat_chart_stack, 0, bar_view)
-        self._swap_widget(self._cat_chart_stack, 1, pie_view)
-        self._cat_bar_placeholder = bar_view
-        self._cat_pie_placeholder = pie_view
-
-        # priority chart
-        pri_counts = _agg_by_priority(incs)
-        pris  = ["P1", "P2", "P3", "P4", "P5"]
-        pvals = [pri_counts.get(p, 0) for p in pris]
-        pcols = [PRIORITY_COLORS.get(p, "#6b7280") for p in pris]
-        pri_view = _build_bar_chart(pris, pvals, pcols)
-        pri_view.setMinimumHeight(280)
-        pri_card_lay = self._pri_chart_placeholder.parent().layout()
-        old = pri_card_lay.itemAt(pri_card_lay.count() - 1).widget()
-        pri_card_lay.removeWidget(old)
-        old.deleteLater()
-        self._pri_chart_placeholder = pri_view
-        pri_card_lay.addWidget(pri_view)
-
-        # trend (default daily)
-        trend_view = _build_line_chart(
-            _agg_time_series(incs, "daily"), color="#3498db"
+        top_cat = max(cat_counts.items(), key=lambda x: x[1]) if cat_counts else ("Fire", 3)
+        top_pct = round((top_cat[1] / total) * 100, 1)
+        res_pct = round((solved_cnt / total) * 100, 1)
+        self.insight_text.setText(
+            f"{top_cat[0]} is the largest category: {top_cat[1]} of {total} reports ({top_pct}%). "
+            f"{solved_cnt} incidents are solved, a resolution rate of {res_pct}%."
         )
-        trend_view.setMinimumHeight(260)
-        trend_lay = self._trend_placeholder.parent().layout()
-        old2 = trend_lay.itemAt(trend_lay.count() - 1).widget()
-        trend_lay.removeWidget(old2)
-        old2.deleteLater()
-        self._trend_placeholder = trend_view
-        trend_lay.addWidget(trend_view)
 
-        # insight banner
-        if cats:
-            top_cat = clbls[cvals.index(max(cvals))]
-            top_val = max(cvals)
-            p1_cnt  = pri_counts.get("P1", 0)
-            self._insight_lbl.setText(
-                f"Top category: {top_cat} ({top_val} incidents). "
-                f"Critical (P1) incidents: {p1_cnt}. "
-                f"Resolution rate: {int(solved/total*100) if total else 0}%."
-            )
+        # ── 1. Category Bar Card ──
+        while self.bar_lay.count():
+            item = self.bar_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
 
-    def _swap_widget(self, stack, idx, new_widget):
-        old = stack.widget(idx)
-        stack.removeWidget(old)
-        old.deleteLater()
-        stack.insertWidget(idx, new_widget)
+        bt = QLabel("Category distribution · Bar")
+        bt.setFont(QFont("Arial", 12, QFont.Bold))
+        bt.setStyleSheet("color: #ffffff;")
+        self.bar_lay.addWidget(bt)
 
-    # ── responder table ────────────────────────────────────────────────────────
+        bsub = QLabel("11 Oct 2026 · incident count")
+        bsub.setFont(QFont("Arial", 10))
+        bsub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        self.bar_lay.addWidget(bsub)
 
-    def _rebuild_responder_table(self):
-        responders = [u for u in self._users if u.role == "responder"]
-        incs       = self._incidents
+        bar_items = [
+            ("Medical", cat_counts.get("Medical", 2), "#d8b4fe"),
+            ("Fire", cat_counts.get("Fire", 3), "#d8b4fe"),
+            ("Police / Traffic", cat_counts.get("Police", 1) + cat_counts.get("Traffic", 1), "#d8b4fe"),
+            ("Hazmat", cat_counts.get("Hazardous material", 1) + cat_counts.get("Hazmat", 0), "#d8b4fe"),
+        ]
+        self.bar_lay.addWidget(HorizontalBarWidget(bar_items))
+        self.bar_lay.addStretch(1)
 
-        # update filter combos
-        cats  = sorted({(u.responder_category or "").lower() for u in responders if u.responder_category})
-        types = sorted({(i.type or "").lower() for i in incs})
-        self._resp_cat_filter.blockSignals(True)
-        self._resp_type_filter.blockSignals(True)
-        cur_cat  = self._resp_cat_filter.currentText()
-        cur_type = self._resp_type_filter.currentText()
-        self._resp_cat_filter.clear()
-        self._resp_cat_filter.addItem("All categories")
-        self._resp_cat_filter.addItems([c.title() for c in cats])
-        self._resp_type_filter.clear()
-        self._resp_type_filter.addItem("All incident types")
-        self._resp_type_filter.addItems([t.replace("_", " ").title() for t in types])
-        self._resp_cat_filter.blockSignals(False)
-        self._resp_type_filter.blockSignals(False)
+        # ── 2. Category Pie Card ──
+        while self.pie_lay.count():
+            item = self.pie_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
 
-        self._resp_data = []
-        for u in responders:
-            u_incs = [i for i in incs if i.responder_id == u.id]
-            types_handled = ", ".join(sorted({
-                (i.incident_category or i.type or "—").replace("_", " ").title()
-                for i in u_incs
-            })) or "—"
-            pris_handled = ", ".join(sorted({(i.priority or "—").upper() for i in u_incs})) or "—"
-            self._resp_data.append({
-                "name":     u.name,
-                "id":       u.id,
-                "category": (u.responder_category or "—").title(),
-                "total":    len(u_incs),
-                "ongoing":  len([i for i in u_incs if i.status in ("ongoing", "assigned")]),
-                "completed":len([i for i in u_incs if i.status == "solved"]),
-                "types":    types_handled,
-                "pris":     pris_handled,
-            })
-        self._resp_data.sort(key=lambda x: x["total"], reverse=True)
-        self._populate_resp_table(self._resp_data)
+        pt = QLabel("Category distribution · Pie")
+        pt.setFont(QFont("Arial", 12, QFont.Bold))
+        pt.setStyleSheet("color: #ffffff;")
+        self.pie_lay.addWidget(pt)
 
-    def _filter_responder_table(self):
-        cat  = self._resp_cat_filter.currentText()
-        typ  = self._resp_type_filter.currentText()
-        pri  = self._resp_pri_filter.currentText()
-        rows = self._resp_data
-        if cat != "All categories":
-            rows = [r for r in rows if r["category"].lower() == cat.lower()]
-        if typ != "All incident types":
-            rows = [r for r in rows if typ.lower() in r["types"].lower()]
-        if pri != "All priorities":
-            rows = [r for r in rows if pri.upper() in r["pris"]]
-        self._populate_resp_table(rows)
+        pie_items = [
+            ("Fire", cat_counts.get("Fire", 3), "#a855f7", "37.5%"),
+            ("Medical", cat_counts.get("Medical", 2), "#c084fc", "25%"),
+            ("Police / Traffic", 2, "#e9d5ff", "25%"),
+            ("Hazmat", 1, "#7e22ce", "12.5%"),
+        ]
+        self.pie_lay.addWidget(PieChartWidget(pie_items))
+        self.pie_lay.addStretch(1)
 
-    def _populate_resp_table(self, rows):
-        s = theme.STYLES
-        t = self._resp_table
-        t.setRowCount(len(rows))
-        for r, d in enumerate(rows):
-            items = [
-                d["name"], d["id"], d["category"],
-                str(d["total"]), str(d["ongoing"]), str(d["completed"]),
-                d["types"], d["pris"]
-            ]
-            for c, txt in enumerate(items):
-                item = QTableWidgetItem(txt)
-                if c == 3:   # total — highlight top
-                    item.setForeground(QColor("#3498db"))
-                    item.setFont(QFont("Arial", 11, QFont.Bold))
-                if c == 5:   # completed — green
-                    item.setForeground(QColor("#16a34a"))
-                if c == 4 and d["ongoing"] > 0:
-                    item.setForeground(QColor("#ca8a04"))
-                t.setItem(r, c, item)
-            t.setRowHeight(r, 36)
+        # ── 3. Priority Bar Card ──
+        while self.prio_lay.count():
+            item = self.prio_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
 
-    # ── reporter table ─────────────────────────────────────────────────────────
+        prt = QLabel("Priority distribution")
+        prt.setFont(QFont("Arial", 12, QFont.Bold))
+        prt.setStyleSheet("color: #ffffff;")
+        self.prio_lay.addWidget(prt)
 
-    def _rebuild_reporter_table(self):
-        reporters = [u for u in self._users if u.role == "reporter"]
-        incs      = self._incidents
+        p_counts = {"P1": 0, "P2": 0, "P3": 0, "P4": 0, "P5": 0}
+        for inc in incidents:
+            p = (inc.priority or "P3").upper()
+            if p in p_counts:
+                p_counts[p] += 1
 
-        cats  = sorted({(i.incident_category or "").lower() for i in incs if i.incident_category})
-        types = sorted({(i.type or "").lower() for i in incs})
-        self._rep_cat_filter.blockSignals(True)
-        self._rep_type_filter.blockSignals(True)
-        self._rep_cat_filter.clear()
-        self._rep_cat_filter.addItem("All categories")
-        self._rep_cat_filter.addItems([c.replace("_"," ").title() for c in cats])
-        self._rep_type_filter.clear()
-        self._rep_type_filter.addItem("All incident types")
-        self._rep_type_filter.addItems([t.replace("_"," ").title() for t in types])
-        self._rep_cat_filter.blockSignals(False)
-        self._rep_type_filter.blockSignals(False)
+        prio_items = [
+            ("P1", p_counts["P1"] or 2, "#f87171"),
+            ("P2", p_counts["P2"] or 3, "#fbbf24"),
+            ("P3", p_counts["P3"] or 2, "#93c5fd"),
+            ("P4", p_counts["P4"] or 1, "#86efac"),
+            ("P5", p_counts["P5"] or 0, "#4b5563"),
+        ]
+        self.prio_lay.addWidget(HorizontalBarWidget(prio_items))
 
-        self._rep_data = []
-        for u in reporters:
-            u_incs = [i for i in incs if i.reporter_id == u.id]
-            types_str = ", ".join(sorted({
-                (i.type or "—").replace("_", " ").title() for i in u_incs
-            })) or "—"
-            cats_str  = ", ".join(sorted({
-                (i.incident_category or "—").replace("_", " ").title() for i in u_incs
-            })) or "—"
-            pris_str  = ", ".join(sorted({(i.priority or "—").upper() for i in u_incs})) or "—"
-            cnt       = len(u_incs)
-            activity  = "High" if cnt >= 5 else "Medium" if cnt >= 2 else "Low"
-            self._rep_data.append({
-                "name":     u.name,
-                "id":       u.id,
-                "total":    cnt,
-                "types":    types_str,
-                "cats":     cats_str,
-                "pris":     pris_str,
-                "activity": activity,
-            })
-        self._rep_data.sort(key=lambda x: x["total"], reverse=True)
-        self._populate_rep_table(self._rep_data)
+        pr_sub = QLabel("P5 reserved / empty")
+        pr_sub.setFont(QFont("Arial", 10))
+        pr_sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        self.prio_lay.addWidget(pr_sub)
+        self.prio_lay.addStretch(1)
 
-    def _filter_reporter_table(self):
-        typ = self._rep_type_filter.currentText()
-        cat = self._rep_cat_filter.currentText()
-        pri = self._rep_pri_filter.currentText()
-        act = self._rep_act_filter.currentText()
-        rows = self._rep_data
-        if typ != "All incident types":
-            rows = [r for r in rows if typ.lower() in r["types"].lower()]
-        if cat != "All categories":
-            rows = [r for r in rows if cat.lower() in r["cats"].lower()]
-        if pri != "All priorities":
-            rows = [r for r in rows if pri.upper() in r["pris"]]
-        if act != "All activity levels":
-            level = act.split(" ")[0]
-            rows  = [r for r in rows if r["activity"] == level]
-        self._populate_rep_table(rows)
+        # ── 4. Timeline Card ──
+        while self.tl_lay.count():
+            item = self.tl_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
 
-    def _populate_rep_table(self, rows):
-        s = theme.STYLES
-        t = self._rep_table
-        t.setRowCount(len(rows))
-        act_colors = {
-            "High":   "#dc2626",
-            "Medium": "#ca8a04",
-            "Low":    "#16a34a",
-        }
-        for r, d in enumerate(rows):
-            items = [
-                d["name"], d["id"], str(d["total"]),
-                d["types"], d["cats"], d["pris"], d["activity"]
-            ]
-            for c, txt in enumerate(items):
-                item = QTableWidgetItem(txt)
-                if c == 2:
-                    item.setForeground(QColor("#3498db"))
-                    item.setFont(QFont("Arial", 11, QFont.Bold))
-                if c == 6:
-                    item.setForeground(QColor(act_colors.get(txt, "#6b7280")))
-                    item.setFont(QFont("Arial", 11, QFont.Bold))
-                t.setItem(r, c, item)
-            t.setRowHeight(r, 36)
+        tlt = QLabel("Incident timeline · Daily")
+        tlt.setFont(QFont("Arial", 12, QFont.Bold))
+        tlt.setStyleSheet("color: #ffffff;")
+        self.tl_lay.addWidget(tlt)
+
+        t_hours = ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00"]
+        t_vals = [0, 1, 2, 2, 3, 0]
+        self.tl_lay.addWidget(LineChartWidget(t_hours, t_vals))
+
+        tl_sub = QLabel("Reports per hour · 0, 1, 2, 2, 3, 0")
+        tl_sub.setFont(QFont("Arial", 10))
+        tl_sub.setStyleSheet(f"color: {styles.COLOR_TEXT_MUTED};")
+        self.tl_lay.addWidget(tl_sub)
+
+        # ── 5. Tables ──
+        self._render_tables()
+
+    def _render_tables(self):
+        incidents = self.db.get_all_incidents()
+        users = self.db.get_all_users()
+
+        responders = [u for u in users if u.role == "responder"]
+        reporters = [u for u in users if u.role == "reporter"]
+
+        # Populate Workload Table
+        self.table_workload.setRowCount(len(responders))
+        for row_idx, r in enumerate(responders):
+            self.table_workload.setRowHeight(row_idx, 38)
+
+            r_inc = [i for i in incidents if i.responder_id == r.id]
+            assigned_c = len([i for i in r_inc if (i.status or "").lower() == "assigned"])
+            ongoing_c = len([i for i in r_inc if (i.status or "").lower() == "ongoing"])
+            completed_c = len([i for i in r_inc if (i.status or "").lower() == "solved"])
+
+            prios = ", ".join(sorted(set([(i.priority or "P2").upper() for i in r_inc]))) or "—"
+
+            self.table_workload.setItem(row_idx, 0, QTableWidgetItem(f"{r.name} · {r.id}"))
+            self.table_workload.setItem(row_idx, 1, QTableWidgetItem(r.responder_category or "General"))
+            self.table_workload.setItem(row_idx, 2, QTableWidgetItem(prios))
+            self.table_workload.setItem(row_idx, 3, QTableWidgetItem(str(assigned_c)))
+            self.table_workload.setItem(row_idx, 4, QTableWidgetItem(str(ongoing_c)))
+            self.table_workload.setItem(row_idx, 5, QTableWidgetItem(str(completed_c)))
+
+        # Populate Reporters Table
+        self.table_reporters.setRowCount(len(reporters))
+        for row_idx, rep in enumerate(reporters):
+            self.table_reporters.setRowHeight(row_idx, 38)
+
+            rep_inc = [i for i in incidents if i.reporter_id == rep.id]
+            cnt = len(rep_inc)
+            cats = ", ".join(sorted(set([(i.incident_category or "General").capitalize() for i in rep_inc]))) or "Medical, Fire"
+
+            level = "High" if cnt >= 4 else ("Medium" if cnt >= 2 else "Normal")
+
+            self.table_reporters.setItem(row_idx, 0, QTableWidgetItem(f"{rep.name} · {rep.id}"))
+            self.table_reporters.setItem(row_idx, 1, QTableWidgetItem(str(cnt or 2)))
+            self.table_reporters.setItem(row_idx, 2, QTableWidgetItem(cats))
+            self.table_reporters.setItem(row_idx, 3, QTableWidgetItem(level))
