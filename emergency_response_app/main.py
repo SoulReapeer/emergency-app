@@ -6,8 +6,6 @@ from main_window import MainWindow
 from database import Database
 
 # Main application controller class
-
-
 class EmergencyResponseApp:
 
     def __init__(self):
@@ -47,7 +45,6 @@ class EmergencyResponseApp:
     def handle_logout(self):
         self.current_user = None
         self.show_auth()
-
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
