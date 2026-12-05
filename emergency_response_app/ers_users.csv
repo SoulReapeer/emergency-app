@@ -1,0 +1,12 @@
+ID,Name,Username,Email,Password,Role,Department,Responder Category
+admin001,System Admin,Admin,admin@ers.com,Admin@123,admin,,
+disp001,Dr. Alan Grant,disp_medical,dispatcher.medical@ers.com,Disp@123,dispatcher,Medical,
+disp002,Chief Marcus Vance,disp_fire,dispatcher.fire@ers.com,Disp@123,dispatcher,Fire & Rescue,
+disp003,Lt. James Gordon,disp_police,dispatcher.police@ers.com,Disp@123,dispatcher,Police,
+disp004,Director Sarah Connor,disp_disaster,dispatcher.disaster@ers.com,Disp@123,dispatcher,Disaster Management,
+resp001,John Responder,john_responder,responder@ers.com,Resp@123,responder,Fire & Rescue,Fire
+resp002,Sarah Medic,sarah_medic,medic@ers.com,Medic@123,responder,Medical,Medical
+resp003,Officer Owen Brooks,owen_brooks,police@ers.com,Resp@123,responder,Police,Police
+resp004,Elena Ruiz,elena_ruiz,disaster@ers.com,Resp@123,responder,Disaster Management,Disaster Management
+rept001,Alex Reporter,alex_reporter,alex@ers.com,Report@123,reporter,,
+rept002,Maya Citizen,maya_citizen,maya@ers.com,Citizen@123,reporter,,
